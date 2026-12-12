@@ -1,0 +1,673 @@
+import concurrent.futures
+import errno
+import ipaddress
+import re
+import select
+import socket
+import subprocess
+import time
+
+from PyQt6 import QtCore
+from PyQt6.QtCore import pyqtSignal
+
+
+# QThread objects must outlive the OS thread they run. If the last Python reference
+# to a running QThread is dropped (e.g. `self.worker = None` in a finished-slot, or a
+# new worker overwriting the attribute), Qt aborts with "QThread: Destroyed while
+# thread is still running". Every worker is registered here until it has finished.
+_LIVE_THREADS = {}
+
+# connect_ex() codes meaning "still connecting" for a non-blocking socket (incl. WSAEWOULDBLOCK).
+_CONNECT_IN_PROGRESS = {errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EALREADY, 10035, 10036, 10037}
+
+
+def retain_thread(thread):
+    """Keep `thread` alive until its `finished` signal fires. Returns the thread."""
+    key = id(thread)
+    _LIVE_THREADS[key] = thread
+    # The lambda captures only the integer key, so it creates no reference cycle.
+    thread.finished.connect(lambda key=key: _LIVE_THREADS.pop(key, None))
+    return thread
+
+
+def threads_running():
+    """True while any background worker is still going."""
+    return bool(_LIVE_THREADS)
+
+
+def stop_all_threads(timeout_ms=3000):
+    """Ask every live worker to stop, then wait (bounded) for them to exit."""
+    threads = list(_LIVE_THREADS.values())
+    for thread in threads:
+        for method_name in ("request_stop", "stop"):
+            method = getattr(thread, method_name, None)
+            if callable(method):
+                try:
+                    method()
+                except Exception:
+                    pass
+                break
+    deadline = QtCore.QDeadlineTimer(timeout_ms)
+    for thread in threads:
+        try:
+            thread.wait(deadline)
+        except RuntimeError:
+            pass
+
+
+_MAC_RE = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
+
+
+def is_real_mac(mac):
+    """True for a usable MAC ("UNKNOWN"/blank come from hosts found by ping only)."""
+    return bool(_MAC_RE.match((mac or "").strip().upper().replace("-", ":")))
+
+
+def host_count(network):
+    """Number of scannable hosts in a network, without materialising the list."""
+    net = ipaddress.IPv4Network(network, strict=False)
+    return net.num_addresses if net.prefixlen >= 31 else net.num_addresses - 2
+
+
+class ArpScanWorker(QtCore.QThread):
+    device_found = pyqtSignal(dict)
+    scan_finished = pyqtSignal()
+    status_update = pyqtSignal(str)
+    progress_update = pyqtSignal(int)
+    current_ip_update = pyqtSignal(str)
+
+    def __init__(self, networks, chunk_size=50, iface=None, iface_label=""):
+        super().__init__()
+        self.networks = networks if isinstance(networks, list) else [networks]
+        self.chunk_size = chunk_size
+        self.iface = iface
+        self.iface_label = iface_label or ""
+        self._emitted_ips = set()
+        self._local_mac_map = None
+        self._stop_requested = False
+        self.total_ips = sum(host_count(net) for net in self.networks)
+
+    def request_stop(self):
+        self._stop_requested = True
+
+    def run(self):
+        self.status_update.emit("ARP scan started...")
+        self.progress_update.emit(0)
+        scanned_count = 0
+        try:
+            for network in self.networks:
+                if self._stop_requested:
+                    self.status_update.emit("ARP scan cancelled by user.")
+                    break
+                try:
+                    self.arp_scan(network, scanned_count)
+                except Exception as exc:
+                    self.status_update.emit(f"ARP scan warning on {network}: {exc}")
+                scanned_count += host_count(network)
+            if not self._stop_requested:
+                self.status_update.emit("ARP scan finished.")
+        except Exception as exc:
+            self.status_update.emit(f"ARP scan failed: {exc}")
+        finally:
+            self.scan_finished.emit()
+
+    # Raw ARP requests are cheap; send this many per srp() call. Each call costs
+    # (send time + RAW_ARP_TIMEOUT), so a /24 now takes ~1.5 s instead of 6 x 1 s.
+    RAW_ARP_BATCH = 256
+    RAW_ARP_TIMEOUT = 1.5
+    PING_SWEEP_MAX_WORKERS = 64
+
+    def arp_scan(self, network, scanned_so_far):
+        net = ipaddress.IPv4Network(network, strict=False)
+        hosts = list(net.hosts())
+        if not hosts:
+            self.status_update.emit(f"No usable hosts found in {network}.")
+            return
+
+        if self._prefer_compatibility_scan():
+            self.status_update.emit(
+                "Wi-Fi adapter detected; using compatibility scan (ping + ARP table)."
+            )
+            self.compatibility_scan(network, scanned_so_far)
+            return
+
+        # Phase 1 (first half of the progress bar): raw ARP broadcast.
+        half = len(hosts) // 2
+        try:
+            self._raw_arp_pass(network, hosts, scanned_so_far, half)
+        except Exception as exc:
+            self.status_update.emit(
+                f"Raw ARP probing failed on {network} ({exc}); switching to compatibility mode."
+            )
+            self.compatibility_scan(network, scanned_so_far)
+            return
+        if self._stop_requested:
+            return
+
+        # Phase 2 (second half): ping every address that did not answer ARP. This
+        # catches devices that missed the broadcast and hosts on routed subnets
+        # (which never answer ARP from here).
+        missing = []
+        if self.needs_backup_ping(network):
+            missing = [ip for ip in hosts if str(ip) not in self._emitted_ips]
+        self._ping_sweep(network, missing, scanned_so_far + half, len(hosts) - half, "Backup ping")
+
+    def needs_backup_ping(self, network):
+        """Hook for scans that only care about devices answering ARP (the CCTV tab)."""
+        return True
+
+    def _raw_arp_pass(self, network, hosts, progress_base, progress_span):
+        from scapy.all import ARP, Ether, srp
+
+        attempt_kwargs = []
+        if self.iface:
+            attempt_kwargs.append({"iface": self.iface})
+        attempt_kwargs.append({})
+        warned_iface_fallback = False
+
+        for i in range(0, len(hosts), self.RAW_ARP_BATCH):
+            if self._stop_requested:
+                return
+            batch = hosts[i:i + self.RAW_ARP_BATCH]
+            packets = [Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=str(ip)) for ip in batch]
+
+            result = None
+            last_error = None
+            for extra in attempt_kwargs:
+                try:
+                    result = srp(packets, timeout=self.RAW_ARP_TIMEOUT, verbose=0, **extra)[0]
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    if extra.get("iface") and not warned_iface_fallback:
+                        self.status_update.emit(
+                            f"Selected interface scan failed ({exc}); retrying with auto-selected adapter."
+                        )
+                        warned_iface_fallback = True
+            if result is None:
+                raise last_error or RuntimeError("srp failed")
+
+            for _, received in result:
+                self._emit_device(received.psrc, received.hwsrc)
+
+            done = min(len(hosts), i + len(batch))
+            self.progress_update.emit(progress_base + int(progress_span * done / len(hosts)))
+            self.current_ip_update.emit(f"ARP: {done}/{len(hosts)} in {network} ({len(self._emitted_ips)} found)")
+
+    def _prefer_compatibility_scan(self):
+        identifier = f"{self.iface} {self.iface_label}".lower()
+        wifi_markers = ("wi-fi", "wifi", "wlan", "wireless")
+        return any(marker in identifier for marker in wifi_markers)
+
+    def _local_macs(self):
+        """{ip: mac} for this PC's own adapters (it never appears in its own ARP table)."""
+        if self._local_mac_map is None:
+            mapping = {}
+            try:
+                import netifaces
+
+                for iface in netifaces.interfaces():
+                    addrs = netifaces.ifaddresses(iface)
+                    links = addrs.get(netifaces.AF_LINK) or []
+                    mac = links[0].get("addr", "") if links else ""
+                    for entry in addrs.get(netifaces.AF_INET) or []:
+                        if entry.get("addr") and mac:
+                            mapping[entry["addr"]] = mac
+            except Exception:
+                pass
+            self._local_mac_map = mapping
+        return self._local_mac_map
+
+    def _emit_device(self, ip, mac):
+        ip_value = str(ip).strip()
+        if not ip_value or ip_value in self._emitted_ips:
+            return
+        self._emitted_ips.add(ip_value)
+        if not is_real_mac(mac):
+            mac = self._local_macs().get(ip_value, mac)
+        device = {"ip": ip_value, "mac": self._normalize_mac(mac), "ports": []}
+        self.device_found.emit(device)
+
+    def _normalize_mac(self, mac):
+        value = (mac or "").strip().upper().replace("-", ":")
+        return value if value else "UNKNOWN"
+
+    def _probe_ip(self, ip):
+        """Single quick ping. Returns True on a real echo reply; also fills the OS ARP table."""
+        try:
+            result = subprocess.run(
+                ["ping", "-n", "1", "-w", "250", str(ip)],
+                capture_output=True,
+                text=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                timeout=2,
+            )
+            return "ttl=" in (result.stdout or "").lower()
+        except Exception:
+            return False
+
+    def _read_arp_table(self):
+        result = subprocess.run(
+            ["arp", "-a"],
+            capture_output=True,
+            text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            timeout=4,
+        )
+        entries = {}
+        for line in (result.stdout or "").splitlines():
+            match = re.search(r"^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+([0-9a-fA-F-]{17})\s+", line)
+            if not match:
+                continue
+            ip_addr, mac_addr = match.group(1), self._normalize_mac(match.group(2))
+            if mac_addr in {"FF:FF:FF:FF:FF:FF", "00:00:00:00:00:00"}:
+                continue
+            entries[ip_addr] = mac_addr
+        return entries
+
+    def compatibility_scan(self, network, scanned_so_far):
+        net = ipaddress.IPv4Network(network, strict=False)
+        hosts = list(net.hosts())
+        if not hosts:
+            self.status_update.emit(f"No usable hosts found in {network}.")
+            return
+        self._ping_sweep(network, hosts, scanned_so_far, len(hosts), "Compatibility scan")
+
+    def _ping_sweep(self, network, hosts, progress_base, progress_span, label):
+        """Ping `hosts` in chunks; report repliers, with MACs from the OS ARP table."""
+        if not hosts:
+            self.progress_update.emit(progress_base + progress_span)
+            return
+
+        chunk_size = max(1, min(self.chunk_size, len(hosts)))
+        probed = 0
+
+        for i in range(0, len(hosts), chunk_size):
+            if self._stop_requested:
+                return
+            chunk = hosts[i:i + chunk_size]
+            replied = []
+
+            workers = min(self.PING_SWEEP_MAX_WORKERS, len(chunk))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+                futures = {executor.submit(self._probe_ip, ip): str(ip) for ip in chunk}
+                for future in concurrent.futures.as_completed(futures):
+                    if self._stop_requested:
+                        executor.shutdown(wait=False, cancel_futures=True)
+                        return
+                    probed += 1
+                    self.progress_update.emit(progress_base + int(progress_span * probed / len(hosts)))
+                    try:
+                        if future.result():
+                            replied.append(futures[future])
+                    except Exception:
+                        pass
+
+            self.current_ip_update.emit(f"{label}: {probed}/{len(hosts)} in {network}")
+
+            try:
+                arp_entries = self._read_arp_table()
+            except Exception as exc:
+                self.status_update.emit(f"ARP table read warning: {exc}")
+                arp_entries = {}
+
+            chunk_ips = {str(ip) for ip in chunk}
+            # Anything in the ARP table answered at layer 2, even if it ignores ping.
+            for ip_addr, mac_addr in arp_entries.items():
+                if ip_addr in chunk_ips:
+                    self._emit_device(ip_addr, mac_addr)
+            # Ping repliers with no ARP entry are on a routed subnet: no MAC available.
+            for ip_addr in replied:
+                self._emit_device(ip_addr, "")
+
+
+class PingWorker(QtCore.QThread):
+    ping_updated = pyqtSignal(int, str)
+    scan_finished = pyqtSignal()
+    current_ip_update = pyqtSignal(str)
+
+    def __init__(self, devices, max_threads=10, ping_count=4):
+        super().__init__()
+        self.devices = devices
+        self.max_threads = max(1, int(max_threads))
+        self.ping_count = max(1, int(ping_count))
+        self._stop_requested = False
+
+    def request_stop(self):
+        self._stop_requested = True
+
+    def run(self):
+        if not self.devices:
+            self.scan_finished.emit()
+            return
+
+        workers = min(self.max_threads, len(self.devices))
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+        futures = {
+            executor.submit(self.ping_device, device["ip"]): (idx, device["ip"])
+            for idx, device in enumerate(self.devices)
+        }
+        try:
+            for future in concurrent.futures.as_completed(futures):
+                if self._stop_requested:
+                    for pending in futures:
+                        pending.cancel()
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    self.scan_finished.emit()
+                    return
+
+                idx, ip = futures[future]
+                self.current_ip_update.emit(f"Pinging: {ip}")
+                try:
+                    ping_time = future.result()
+                except Exception:
+                    ping_time = "Error"
+                if not self._stop_requested:
+                    self.ping_updated.emit(idx, ping_time)
+        finally:
+            if not self._stop_requested:
+                executor.shutdown(wait=True)
+        self.scan_finished.emit()
+
+    def ping_device(self, ip):
+        if self._stop_requested:
+            return "Cancelled"
+        try:
+            result = subprocess.run(
+                ["ping", "-n", str(self.ping_count), ip],
+                capture_output=True,
+                text=True,
+                timeout=max(10, self.ping_count * 2 + 2),
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            if result.returncode == 0:
+                lines = result.stdout.split("\n")
+                # Prefer the Average line for a true multi-ping average RTT
+                for line in lines:
+                    if "Average" in line:
+                        match = re.search(r"Average\s*=\s*(<?\d+)ms", line, re.IGNORECASE)
+                        if match:
+                            val = match.group(1)
+                            return "<1 ms" if val == "<1" else f"{val} ms"
+                # Fall back to the first individual reply if the summary is absent
+                for line in lines:
+                    lower = line.lower()
+                    if "time<" in lower:
+                        return "<1 ms"
+                    if "time=" in lower:
+                        match = re.search(r"time=(\d+)ms", line, re.IGNORECASE)
+                        if match:
+                            return f"{match.group(1)} ms"
+            return "No response"
+        except Exception:
+            return "Error"
+
+
+class HostnameWorker(QtCore.QThread):
+    hostname_updated = pyqtSignal(int, str)
+
+    def __init__(self, devices, hostname_cache):
+        super().__init__()
+        # Snapshots: the GUI thread owns (and keeps mutating) the real list and cache.
+        # The worker only reads; results flow back through `hostname_updated` and the
+        # GUI thread writes them into the cache. This avoids cross-thread dict mutation
+        # ("dictionary changed size during iteration") and keeps indices stable.
+        self.devices = list(devices)
+        self.hostname_cache = dict(hostname_cache)
+        self._stop_requested = False
+
+    def request_stop(self):
+        self._stop_requested = True
+
+    def run(self):
+        if not self.devices:
+            return
+        workers = min(16, len(self.devices))
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+        try:
+            futures = {
+                executor.submit(self.get_hostname, device["ip"], device.get("mac", "")): idx
+                for idx, device in enumerate(self.devices)
+            }
+            for future in concurrent.futures.as_completed(futures):
+                if self._stop_requested:
+                    break
+                idx = futures[future]
+                try:
+                    hostname = future.result()
+                except Exception:
+                    hostname = "Unknown"
+                self.hostname_updated.emit(idx, hostname)
+        finally:
+            executor.shutdown(wait=not self._stop_requested, cancel_futures=self._stop_requested)
+
+    def _normalize_mac(self, mac):
+        return (mac or "").upper().replace("-", ":")
+
+    def _cache_hostname(self, cache_value):
+        if isinstance(cache_value, dict):
+            return cache_value.get("hostname", "Unknown")
+        return cache_value
+
+    def _normalize_hostname(self, hostname, ip):
+        value = (hostname or "").strip()
+        if not value:
+            return "Unknown"
+        lowered = value.lower()
+        # "---" is what the table shows (and the cache stores) for an unresolved host;
+        # treating it as a real name would stop that device from ever being re-resolved.
+        if lowered in {"unknown", "localhost", "---", "(resolving...)"}:
+            return "Unknown"
+        if value == ip:
+            return "Unknown"
+        return value
+
+    def _hostname_from_ping(self, ip):
+        """Use Windows ping -a output as a fast hostname hint with strict timeout."""
+        try:
+            result = subprocess.run(
+                ["ping", "-a", "-n", "1", "-w", "450", ip],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            # ping -a resolves the name before sending, so the "Pinging name [ip]"
+            # header is present even when the host does not reply; don't discard it.
+            for line in (result.stdout or "").splitlines():
+                # Localized Windows ping output still contains [x.x.x.x] around the target IP.
+                match = re.search(r"([^\s\[]+)\s+\[\d{1,3}(?:\.\d{1,3}){3}\]", line.strip(), re.IGNORECASE)
+                if match:
+                    return self._normalize_hostname(match.group(1), ip)
+        except Exception:
+            return "Unknown"
+        return "Unknown"
+
+    def get_hostname(self, ip, mac):
+        if self._stop_requested:
+            return "Unknown"
+        mac_key = self._normalize_mac(mac) if is_real_mac(mac) else ""
+
+        # Read-only cache lookup: MAC first (stable across DHCP changes), then IP.
+        for key in (mac_key, ip):
+            if key and key in self.hostname_cache:
+                cached = self._normalize_hostname(self._cache_hostname(self.hostname_cache[key]), ip)
+                if cached != "Unknown":
+                    return cached
+
+        # Fast first pass for LAN names on Windows.
+        hostname = self._hostname_from_ping(ip)
+
+        # Fallback to reverse DNS if ping did not return a usable name.
+        if hostname == "Unknown" and not self._stop_requested:
+            try:
+                hostname = self._normalize_hostname(socket.gethostbyaddr(ip)[0], ip)
+            except Exception:
+                hostname = "Unknown"
+
+        return hostname
+
+
+class PortScanWorker(QtCore.QThread):
+    device_updated = pyqtSignal(int, list)
+    online_checked = pyqtSignal(int, bool)
+    scan_target_count = pyqtSignal(int)
+    scan_finished = pyqtSignal()
+    status_update = pyqtSignal(str)
+    current_ip_update = pyqtSignal(str)
+
+    def __init__(self, devices, selected_indices, max_threads=10, ports_list="22,23,25,53,80,110,135,139,143,443,445,993,995,3389"):
+        super().__init__()
+        self.devices = devices
+        self.selected_indices = list(selected_indices)
+        self.max_threads = max(1, int(max_threads))
+        self.ports_list = parse_ports(ports_list)
+        self._stop_requested = False
+
+    def request_stop(self):
+        self._stop_requested = True
+
+    def run(self):
+        self.scan_target_count.emit(len(self.selected_indices))
+        self.status_update.emit("Running quick ping checks and port scans...")
+
+        if not self.selected_indices:
+            self.status_update.emit("Port scan finished.")
+            self.scan_finished.emit()
+            return
+
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=self.max_threads)
+        ping_futures = {
+            executor.submit(self.quick_ping_online, self.devices[idx]["ip"]): idx
+            for idx in self.selected_indices
+        }
+        scan_futures = {}
+
+        try:
+            for future in concurrent.futures.as_completed(ping_futures):
+                if self._stop_requested:
+                    for pending in ping_futures:
+                        pending.cancel()
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    self.status_update.emit("Port scan cancelled.")
+                    self.scan_finished.emit()
+                    return
+
+                idx = ping_futures[future]
+                ip = self.devices[idx]["ip"]
+                try:
+                    online = bool(future.result())
+                except Exception as e:
+                    online = False
+                    print(f"Error pinging {ip}: {e}")
+
+                if self._stop_requested:
+                    continue
+                self.online_checked.emit(idx, online)
+                self.current_ip_update.emit(f"Ping complete for {ip}; scanning ports...")
+                scan_futures[executor.submit(self.port_scan, ip, self.ports_list)] = idx
+
+            for future in concurrent.futures.as_completed(scan_futures):
+                if self._stop_requested:
+                    for pending in scan_futures:
+                        pending.cancel()
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    self.status_update.emit("Port scan cancelled.")
+                    self.scan_finished.emit()
+                    return
+
+                idx = scan_futures[future]
+                ip = self.devices[idx]["ip"]
+                try:
+                    if not self._stop_requested:
+                        self.device_updated.emit(idx, future.result())
+                except Exception as e:
+                    print(f"Error scanning {ip}: {e}")
+        finally:
+            if not self._stop_requested:
+                executor.shutdown(wait=True)
+
+        self.status_update.emit("Port scan finished.")
+        self.scan_finished.emit()
+
+    PORT_TIMEOUT = 1.0
+    # Windows select() handles at most 512 sockets per call.
+    PORT_BATCH = 256
+
+    def port_scan(self, ip, ports):
+        """Probe all ports of one host concurrently with non-blocking connects.
+
+        A host now costs ~PORT_TIMEOUT in total instead of PORT_TIMEOUT per filtered
+        port (a firewalled host with 14 ports used to take 14 s).
+        """
+        open_ports = []
+        for i in range(0, len(ports), self.PORT_BATCH):
+            if self._stop_requested:
+                break
+            open_ports.extend(self._probe_ports(ip, ports[i:i + self.PORT_BATCH]))
+        return sorted(open_ports)
+
+    def _probe_ports(self, ip, ports):
+        open_ports = []
+        pending = {}
+        try:
+            for port in ports:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.setblocking(False)
+                try:
+                    err = sock.connect_ex((ip, port))
+                except OSError:
+                    sock.close()
+                    continue
+                if err == 0:
+                    open_ports.append(port)
+                    sock.close()
+                elif err in _CONNECT_IN_PROGRESS:
+                    pending[sock] = port
+                else:
+                    sock.close()
+
+            deadline = time.monotonic() + self.PORT_TIMEOUT
+            while pending and not self._stop_requested:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                socks = list(pending)
+                # Windows reports a completed connect as writable, a failed one in "exceptional".
+                _, writable, failed = select.select([], socks, socks, min(remaining, 0.25))
+                for sock in set(writable) | set(failed):
+                    port = pending.pop(sock, None)
+                    if port is None:
+                        continue
+                    try:
+                        if sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0 and sock not in failed:
+                            open_ports.append(port)
+                    except OSError:
+                        pass
+                    sock.close()
+        finally:
+            for sock in pending:
+                sock.close()
+        return open_ports
+
+    def quick_ping_online(self, ip):
+        if self._stop_requested:
+            return False
+        try:
+            result = subprocess.run(["ping", "-n", "2", "-w", "900", ip], capture_output=True, text=True, timeout=6, creationflags=subprocess.CREATE_NO_WINDOW)
+            # Windows ping exits 0 for "Reply from <gateway>: Destination host unreachable",
+            # so the exit code alone gives false "online" results. A real echo reply
+            # always carries a TTL (in every display language).
+            return "ttl=" in (result.stdout or "").lower()
+        except Exception:
+            return False
+
+
+def parse_ports(ports_text):
+    """Parse '22, 80,443' into a de-duplicated list of valid TCP ports (1-65535)."""
+    ports = []
+    for part in str(ports_text or "").split(","):
+        value = part.strip().strip('"')
+        if value.isdigit() and 0 < int(value) < 65536 and int(value) not in ports:
+            ports.append(int(value))
+    return ports

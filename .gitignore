@@ -1,0 +1,41 @@
+# Python bytecode and cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Build and packaging outputs
+build/
+dist/
+*.spec
+build_exes/
+NetworkToolkit_Builds/
+
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# IDE/editor
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local runtime files
+hostcache.json
+settings.local.ini
+
+# Large/local artifacts
+*.pcapng
+extras/ookla_speedtest/speedtest.exe
+
+
+# Notes and logs
+App Plan and Feature Guide.txt

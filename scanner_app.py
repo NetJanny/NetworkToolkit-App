@@ -1,0 +1,326 @@
+import csv
+import os
+import sys
+from PyQt6.QtCore import QSettings
+from PyQt6.QtGui import QFont, QIcon
+from PyQt6.QtWidgets import (
+    QApplication,
+    QMainWindow,
+    QProgressBar,
+    QPushButton,
+    QStatusBar,
+    QTabWidget,
+    QWidget,
+)
+from ui.cctv_tab import CctvTabMixin
+from ui.ip_tab import IpTabMixin
+from ui.net_scan_tab import NetScanTabMixin
+from ui.network_tools_tab import NetworkToolsTabMixin
+from ui.settings_tab import SettingsTabMixin
+from ui.unifi_tab import UnifiTabMixin
+from scanner_workers import stop_all_threads
+from ui import theme
+
+from app_paths import (
+    APP_NAME,
+    EXTRAS_DIR,
+    HOSTCACHE_PATH,
+    SETTINGS_PATH,
+    load_json,
+    prepare_runtime_dir,
+    save_json,
+)
+
+
+class NetworkScannerApp(
+    IpTabMixin, NetScanTabMixin, CctvTabMixin, UnifiTabMixin, NetworkToolsTabMixin, SettingsTabMixin, QMainWindow
+):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Network Toolkit")
+        self.settings = QSettings(SETTINGS_PATH, QSettings.Format.IniFormat)
+
+        self.devices = []
+        self.oui_dict = {}
+        import threading
+        threading.Thread(target=self._load_oui_background, daemon=True).start()
+        self.max_threads = self.settings.value("max_threads", 10, type=int)
+        self.ports_list = self.settings.value(
+            "ports_list", "22,23,25,53,80,110,135,139,143,443,445,993,995,3389", type=str
+        )
+        self.chunk_size = self.settings.value("chunk_size", 50, type=int)
+        self.strip_localdomain = self.settings.value("strip_localdomain", True, type=bool)
+        self.auto_port_scan = self.settings.value("auto_port_scan", True, type=bool)
+        self.hostname_cache = self.load_hostname_cache()
+        self.mono_font = QFont("Consolas")
+        self.mono_font.setStyleHint(QFont.StyleHint.Monospace)
+        self._port_progress_total = 0
+        self._port_progress_done = 0
+        self._ping_progress_total = 0
+        self._ping_progress_done = 0
+        self._header_select_all_checked = False
+        self._interface_name_map = {}
+        self._interface_id_to_name = {}
+        self._interface_id_to_ip = {}
+        self._interface_dhcp_map = {}
+        self.tools_ping_worker = None
+        self.constant_ping_process = None
+        self.tools_grid = None
+        self.tools_cards = {}
+        self.common_port_names = {
+            21: "ftp",
+            22: "ssh",
+            23: "telnet",
+            25: "smtp",
+            53: "dns",
+            80: "http",
+            110: "pop3",
+            123: "ntp",
+            135: "rpc",
+            139: "netbios",
+            143: "imap",
+            443: "https",
+            445: "smb",
+            993: "imaps",
+            995: "pop3s",
+            3389: "rdp",
+        }
+
+        geometry = self.settings.value("geometry")
+        if geometry:
+            self.restoreGeometry(geometry)
+        else:
+            self.resize(780, 540)
+
+        self.setMinimumSize(760, 420)
+
+        self._setup_ui()
+        self.load_table_settings()
+        self._run_startup_checks()
+        QApplication.instance().styleHints().colorSchemeChanged.connect(self._on_windows_theme_changed)
+
+    def closeEvent(self, a0):
+        self.settings.setValue("geometry", self.saveGeometry())
+        self.settings.setValue("max_threads", self.max_threads)
+        self.settings.setValue("ports_list", self.ports_list)
+        self.settings.setValue("chunk_size", self.chunk_size)
+        self.settings.setValue("strip_localdomain", self.strip_localdomain)
+        self.settings.setValue("auto_port_scan", self.auto_port_scan)
+        self.save_table_settings()
+        self.save_hostname_cache()
+        self._shutdown_background_work()
+        if a0 is not None:
+            a0.accept()
+
+    def _shutdown_background_work(self):
+        """Stop workers/processes so Python never tears down a running QThread
+        (which crashes with "QThread: Destroyed while thread is still running")."""
+        # Only touch the monitor module if it was ever opened (it imports matplotlib).
+        monitor_module = sys.modules.get("ui.device_online_tool")
+        if monitor_module is not None:
+            window = monitor_module.DeviceOnlineToolWindow._instance
+            if window is not None:
+                try:
+                    window.close()
+                except RuntimeError:
+                    pass
+
+        self._close_cctv_views()
+
+        from PyQt6.QtCore import QProcess
+        process = self.constant_ping_process
+        try:
+            if process is not None and process.state() != QProcess.ProcessState.NotRunning:
+                process.kill()
+                process.waitForFinished(1000)
+        except RuntimeError:
+            pass
+        self.speedtest_tool.shutdown()
+        self.updates_card.shutdown()
+
+        stop_all_threads(timeout_ms=3000)
+
+    def resizeEvent(self, a0):
+        super().resizeEvent(a0)
+        self._update_network_tools_layouts()
+
+    def load_table_settings(self):
+        header = self.device_table.horizontalHeader()
+        if header is None:
+            return
+
+        order_raw = self.settings.value("net_scan_column_order", "", type=str)
+        if order_raw:
+            try:
+                order = [int(x) for x in order_raw.split(",") if x.strip() != ""]
+                count = self.device_table.columnCount()
+                if len(order) == count and sorted(order) == list(range(count)):
+                    header.blockSignals(True)
+                    for logical in range(count):
+                        current_visual = header.visualIndex(logical)
+                        target_visual = order[logical]
+                        if current_visual != target_visual:
+                            header.moveSection(current_visual, target_visual)
+                    header.blockSignals(False)
+            except Exception:
+                header.blockSignals(False)
+
+        # The last column stretches to fill the table, so its saved width is ignored.
+        for i in range(2, self.device_table.columnCount() - 1):
+            width = self.settings.value(f"column_width_{i}", -1, type=int)
+            if width > 0:
+                self.device_table.setColumnWidth(i, width)
+
+        if hasattr(self, "_enforce_locked_scan_columns"):
+            self._enforce_locked_scan_columns()
+        self.device_table.setColumnWidth(0, 30)
+        self.device_table.setColumnWidth(1, 52)
+
+    def save_table_settings(self):
+        header = self.device_table.horizontalHeader()
+        if header is None:
+            return
+
+        order = [str(header.visualIndex(i)) for i in range(self.device_table.columnCount())]
+        self.settings.setValue("net_scan_column_order", ",".join(order))
+
+        for i in range(2, self.device_table.columnCount()):
+            width = self.device_table.columnWidth(i)
+            self.settings.setValue(f"column_width_{i}", width)
+
+    def _setup_ui(self):
+        self.tabs = QTabWidget()
+        self.setCentralWidget(self.tabs)
+
+        self.ip_tab = QWidget()
+        self.ip_tab.setObjectName("tabPage")
+        self.net_scan_tab = QWidget()
+        self.net_scan_tab.setObjectName("tabPage")
+        self.cctv_tab = QWidget()
+        self.cctv_tab.setObjectName("tabPage")
+        self.unifi_tab = QWidget()
+        self.unifi_tab.setObjectName("tabPage")
+        self.network_tools_tab = QWidget()
+        self.network_tools_tab.setObjectName("tabPage")
+        self.settings_tab = QWidget()
+        self.settings_tab.setObjectName("tabPage")
+
+        self.tabs.addTab(self.net_scan_tab, "Net Scan")
+        self.tabs.addTab(self.cctv_tab, "CCTV")
+        self.tabs.addTab(self.unifi_tab, "UniFi")
+        self.tabs.addTab(self.network_tools_tab, "Network Tools")
+        self.tabs.addTab(self.ip_tab, "IP Settings")
+        self.tabs.addTab(self.settings_tab, "Settings")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+
+        self._build_ip_tab()
+        self._build_net_scan_tab()
+        self._build_cctv_tab()
+        self._build_unifi_tab()
+        self._build_network_tools_tab()
+        self._build_settings_tab()
+
+        status_bar = self.statusBar()
+        if status_bar is None:
+            raise RuntimeError("Failed to create status bar")
+        self.status_bar: QStatusBar = status_bar
+        self.status_bar.showMessage("Ready")
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setVisible(False)
+        self.progress_bar.setFixedWidth(200)
+        self.status_bar.addPermanentWidget(self.progress_bar)
+
+        self.update_notice = QPushButton()
+        self.update_notice.setToolTip("Open the Updates section in Settings")
+        self.update_notice.setVisible(False)
+        self.update_notice.clicked.connect(self._open_updates)
+        self.status_bar.addPermanentWidget(self.update_notice)
+
+    def _make_tab_inner_box(self, parent_layout):
+        inner_box = QWidget()
+        parent_layout.addWidget(inner_box, 1)
+        return inner_box
+
+    def _load_oui_background(self):
+        oui_dict = self.load_oui()
+        self.oui_dict = oui_dict
+
+    def _run_startup_checks(self):
+        # Interface count is only known once the background NIC load finishes, so the
+        # summary is shown from there (see _show_network_ready_message). PowerShell
+        # availability is implied by that load succeeding; no extra process needed.
+        self._startup_summary_shown = False
+
+    def _show_network_ready_message(self):
+        if getattr(self, "_startup_summary_shown", True):
+            self.status_bar.showMessage("Network interfaces refreshed.", 3500)
+            return
+        self._startup_summary_shown = True
+        import ctypes
+
+        try:
+            admin_ok = bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            admin_ok = False
+        iface_count = len(getattr(self, "_interface_id_to_name", {}))
+        self.status_bar.showMessage(
+            f"Ready | Admin Mode: {'✓' if admin_ok else '✗'} | Network Interfaces: {iface_count}", 6000
+        )
+
+    def load_hostname_cache(self):
+        return load_json(HOSTCACHE_PATH, {})
+
+    def save_hostname_cache(self):
+        save_json(HOSTCACHE_PATH, self.hostname_cache)
+
+    def load_oui(self):
+        oui_dict = {}
+        oui_path = os.path.join(EXTRAS_DIR, "oui.csv")
+        try:
+            with open(oui_path, "r", encoding="utf-8") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    oui = row["Assignment"].upper()
+                    vendor = row["Organization Name"]
+                    oui_dict[oui] = vendor
+        except FileNotFoundError:
+            print(f"{oui_path} not found")
+        return oui_dict
+
+
+def _set_windows_app_identity():
+    """Give the process its own taskbar identity.
+
+    Without this, Windows groups the window under python.exe (when run from source)
+    and taskbar pinning/icon refresh can behave inconsistently.
+    """
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("NetworkToolkit.App")
+    except Exception:
+        pass
+
+
+def main():
+    _set_windows_app_identity()
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    # One icon for every window (main window, monitor, dialogs). The .ico carries
+    # 16-256 px frames so Windows picks a sharp one at any display scaling.
+    icon_path = os.path.join(EXTRAS_DIR, "app_icon.ico")
+    if os.path.exists(icon_path):
+        app.setWindowIcon(QIcon(icon_path))
+    # Theme is applied before any widget exists so everything is built styled.
+    prepare_runtime_dir()
+    startup_settings = QSettings(SETTINGS_PATH, QSettings.Format.IniFormat)
+    theme.apply_theme(
+        startup_settings.value("theme", theme.DEFAULT_THEME, type=str),
+        app,
+        use_system_accent=startup_settings.value("use_system_accent", True, type=bool),
+    )
+    window = NetworkScannerApp()
+    window.show()
+    sys.exit(app.exec())

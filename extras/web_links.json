@@ -1,0 +1,21 @@
+[
+  {"category": "Local", "name": "Router Login", "url": "http://192.168.1.1", "description": "Default gateway login page on most small networks"},
+  {"category": "Management", "name": "UniFi Site Manager", "url": "https://unifi.ui.com/", "description": "Ubiquiti cloud portal for UniFi sites and consoles"},
+  {"category": "Management", "name": "draw.io", "url": "https://app.diagrams.net/", "description": "Free network diagrams and flowcharts in the browser"},
+  {"category": "Manufacturers and support", "name": "Dahua UK", "url": "https://www.dahuatech.com/uk", "description": "CCTV, NVR and access control products"},
+  {"category": "Manufacturers and support", "name": "Dahua Wiki", "url": "https://dahuawiki.com/Main_Page", "description": "Dahua setup guides and how-tos"},
+  {"category": "Manufacturers and support", "name": "Uniview", "url": "https://global.uniview.com/", "description": "Uniview (UNV) CCTV products and downloads"},
+  {"category": "Manufacturers and support", "name": "Ubiquiti Help Centre", "url": "https://help.ui.com/", "description": "UniFi and UISP support articles"},
+  {"category": "Manufacturers and support", "name": "Ubiquiti Downloads", "url": "https://ui.com/download", "description": "Firmware and software for Ubiquiti devices"},
+  {"category": "Diagnostics", "name": "MXToolbox", "url": "https://mxtoolbox.com/", "description": "DNS, mail server and blacklist checks"},
+  {"category": "Diagnostics", "name": "DNSChecker", "url": "https://dnschecker.org/", "description": "Look up a DNS record from servers around the world"},
+  {"category": "Diagnostics", "name": "CanYouSeeMe", "url": "https://canyouseeme.org/", "description": "Check a port forward is reachable from the internet"},
+  {"category": "Diagnostics", "name": "Cloudflare DNS Check", "url": "https://1.1.1.1/help", "description": "Shows whether this PC is using Cloudflare DNS"},
+  {"category": "Diagnostics", "name": "Speedtest.net", "url": "https://www.speedtest.net", "description": "Ookla speed test in the browser"},
+  {"category": "UK connectivity", "name": "Ofcom Coverage Checker", "url": "https://checker.ofcom.org.uk/", "description": "Broadband and mobile coverage by postcode"},
+  {"category": "UK connectivity", "name": "Openreach Fibre Checker", "url": "https://www.openreach.com/fibre-checker", "description": "Full fibre availability by address"},
+  {"category": "Service status", "name": "Downdetector UK", "url": "https://downdetector.co.uk/", "description": "User-reported outages for ISPs and online services"},
+  {"category": "Service status", "name": "Microsoft 365 Status", "url": "https://status.cloud.microsoft/", "description": "Microsoft's service health page"},
+  {"category": "Service status", "name": "Cloudflare Status", "url": "https://www.cloudflarestatus.com/", "description": "Cloudflare network and DNS incidents"},
+  {"category": "Reference", "name": "Ubuntu CLI Cheat Sheet", "url": "https://assets.ubuntu.com/v1/d00791ae-ubuntu_cli_cheat_sheet_2025.pdf", "description": "Common Ubuntu commands (PDF)"}
+]

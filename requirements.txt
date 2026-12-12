@@ -1,0 +1,9 @@
+scapy
+netifaces2
+PyQt6
+cryptography>=44,<52
+# 5.x can't connect to devices whose older firmware only has an ssh-rsa key.
+paramiko>=4,<5
+matplotlib>=3.8,<3.11
+pyinstaller>=6.16,<7
+PyInstaller

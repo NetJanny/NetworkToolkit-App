@@ -1,0 +1,147 @@
+# Network Toolkit
+
+A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
+
+## Features
+
+- **Net Scan**: finds devices by ARP and ping, then shows hostname, vendor, ping time and open ports.
+  Right-click a device for browser, SSH, remote desktop and monitoring.
+- **CCTV**: lists only CCTV devices, grouped as Dahua, Hikvision, Uniview, Ajax and Other, with type
+  (camera, PTZ, ANPR, NVR, switch…), model, firmware, serial and whether each one still needs setting up.
+  Finds cameras on the wrong subnet too.
+  Dahua cameras can also be set up from here: first password, IP address (single or batch), password change,
+  time / NTP, restart, snapshot, live view and RTSP link. Tick several and use **Actions** to change them together.
+  Click a Dahua camera's status for a picture that refreshes every few seconds.
+  **Default password** is tried first, once per camera. Passwords and pictures are forgotten when the app closes.
+- **UniFi**: finds UniFi access points and other Ubiquiti devices, and registers new ones with your controller.
+  Tick several and press **Adopt** to do them together. Can also check a device's controller connection and restart it.
+- **Network Tools**
+  - Switch Port Finder: the switch, port and VLAN the PC is plugged into (LLDP / CDP)
+  - Ping Diagnostics: one-off or constant ping, with targets picked from the last scan
+  - Internet Speed Test, with a history grouped by external IP
+  - CIDR / subnet converter
+  - Web links
+- **IP Settings**: change the IP settings of a network adapter, with saved presets.
+
+### Online column
+
+| Symbol | Meaning |
+| --- | --- |
+| Green dot | Online: replying to ping |
+| Amber ring | Up, but not replying to ping (found by ARP or an open port) |
+| Red dot | Offline: seen in an earlier scan, no response in the latest one (persistent results) |
+| Grey dash | Not checked yet |
+
+Click a symbol to see its meaning in the status bar.
+
+### How cameras are found
+
+Devices that share an IP address are all listed and marked **Shared IP**, which needs Npcap on the local network.
+Password, time, restart and picture actions are off for them until one has been given another address.
+
+A VPN that blocks untunnelled traffic (WireGuard's kill-switch, for example) also blocks local cameras: they then
+show only a brand, IP and MAC address. Turn the VPN off to search the local network.
+
+| Brand | Method |
+| --- | --- |
+| Dahua | Dahua's own search (UDP 37810), ONVIF, MAC address |
+| Hikvision | Hikvision's own search (UDP 37020), ONVIF, MAC address. Not yet tested on a real device |
+| Uniview | ONVIF, MAC address |
+| Ajax | MAC address, plus ONVIF if it is enabled in the Ajax app. Hubs share the same MAC range, so they can appear too. Ajax cameras give their serial and firmware, but their MAC only on the local network |
+| Other | ONVIF, or a MAC address registered to a CCTV maker such as Axis, Hanwha or Reolink |
+
+### Setting up Dahua cameras
+
+Right-click a camera, or tick several and right-click one of them.
+
+- The first password and IP address are sent by multicast, so they work while the camera is on another subnet.
+  The other actions need the camera to be on a network this PC can reach.
+- New addresses are checked first, and any already in use are skipped.
+- A refused password is never retried, and it stops the rest of the batch, so cameras don't lock you out.
+- Passwords are kept in memory until the app closes. They are never saved, exported or put in copied RTSP links.
+
+Searches don't cross routers or VPNs by themselves: enter those ranges in "Also search".
+
+### Adopting UniFi devices
+
+1. Enter your controller's inform address once, at the top of the tab. It is remembered.
+2. Plug in the access points, wait a minute or two, then press **Find UniFi Devices**.
+3. Tick the ones marked **Ready to adopt** and press **Adopt**. The app logs in over SSH and runs
+   `set-inform http://<your controller>:8080/inform`, then waits for the device to reach the controller.
+4. When it says **Click Adopt**, finish in the controller.
+
+- New devices use the factory login (`ubnt` / `ubnt`, or `ui` / `ui`). Once adopted, a device takes the SSH login set
+  in the controller, and the factory one is refused from then on.
+- If a device goes offline straight after being adopted, run **Adopt** here again with that SSH login.
+- **Probably adopted** means the device is on the network but doesn't answer Ubiquiti's search, as new devices do.
+  Use **Check Status** once, with the controller's device SSH login, to get its name, model and firmware. They are
+  remembered by MAC address for later searches; check again after renaming or updating a device.
+- A device connected to another controller is left alone unless you tick the option to move it.
+- The device itself, not just this PC, needs DNS and outgoing TCP 8080 to the controller.
+- Devices are found by Ubiquiti's own search (UDP 10001) and by MAC address. Logins are never saved.
+
+## Running from source
+
+1. Create a virtual environment in `.venv` and run `pip install -r requirements.txt`
+2. Run `python network_scanner.py`
+
+[Npcap](https://npcap.com) is recommended. Without it, scans fall back to ping and the ARP table, and
+the Switch Port Finder needs administrator rights and takes about a minute.
+
+Tests: `python -m unittest discover -s tests -t .`
+
+## Building
+
+| Command | Result |
+| --- | --- |
+| `.\build_app.ps1` | Folder build |
+| `.\build_app.ps1 -OneFile` | Single portable exe, slower to start |
+| `.\build_app.ps1 -Installer` | `NetworkToolkit-Setup-<version>.exe`, the one to share |
+
+The installer needs Inno Setup 6: `winget install --id JRSoftware.InnoSetup --exact`.
+
+## Installing and updating
+
+The setup installs for the current user without administrator rights, or for everyone if chosen. It isn't signed, so
+Windows SmartScreen may warn the first time. Uninstalling keeps the settings unless you say otherwise.
+
+Installed copies check GitHub for a new version once a day. This can be turned off under **Settings > Updates**, which
+also has a **Check for Updates** button. Nothing is downloaded or installed without asking, and a download that
+doesn't match the published SHA-256 is deleted. Portable copies open the download page instead.
+
+### Releasing a new version
+
+1. Raise `APP_VERSION` in `version.py`.
+2. Run `.\build_app.ps1 -Installer` and try the setup.
+3. Run `.\publish_release.ps1 -Notes "What changed"`. It rebuilds, shows what will be published and asks first.
+
+Releases go to the public repository named by `UPDATE_REPO` in `updater.py`. Installed copies keep using the name they
+were built with, so settle it before sharing the first setup. Anyone who can publish there can send software to every
+user: protect that GitHub account with two-factor sign-in.
+
+## Where data is kept
+
+Everything the app saves is in `%LOCALAPPDATA%\NetworkToolkit`:
+
+| File | Contents |
+| --- | --- |
+| `settings.ini` | App settings |
+| `hostcache.json` | Known hostnames and device notes |
+| `web_links.json` | Web links: `category`, `name`, `url`, `description` |
+| `ip_presets.json` | IP Settings presets |
+| `speedtest_history.json` | Speed test results and notes |
+| `unifi_devices.json` | Names, models and firmware of UniFi devices, by MAC address |
+| `link_icons\` | Cached website icons |
+| `tools\` | Speedtest CLI, if downloaded |
+| `updates\` | Downloaded updates, deleted once installed |
+
+The starting web links and presets come from `extras\`.
+
+## Third-party software
+
+The speed test uses Speedtest CLI by Ookla. It is not included: the app offers to download it from Ookla
+the first time it is needed. Ookla licenses it for personal, non-commercial use.
+
+## Licence
+
+GPL-3.0, see [LICENSE](LICENSE). Not affiliated with or endorsed by the makers of the devices it works with.
