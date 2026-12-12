@@ -23,6 +23,9 @@ class Offer:
     server: str
     mac: str
     fields: list = field(default_factory=list)  # (name, value) to show, in order
+    address: str = ""  # the one offered
+    network: ipaddress.IPv4Network | None = None  # None: no usable mask was given
+    fixed: tuple = ()  # addresses of the routers and servers it names, itself included
 
 
 def _checksum(data):
@@ -34,6 +37,18 @@ def _checksum(data):
     return ~total & 0xFFFF
 
 
+def build_frame(source_mac, target_mac, source_ip, target_ip, source_port, target_port, payload):
+    """Ethernet frame with one UDP packet."""
+    source, target = socket.inet_aton(source_ip), socket.inet_aton(target_ip)
+    length = 8 + len(payload)
+    udp = struct.pack("!4H", source_port, target_port, length, 0) + payload
+    checksum = _checksum(source + target + struct.pack("!BBH", 0, 17, length) + udp) or 0xFFFF
+    udp = udp[:6] + struct.pack("!H", checksum) + udp[8:]
+    header = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + length, secrets.randbelow(65536), 0, 64, 17, 0, source, target)
+    header = header[:10] + struct.pack("!H", _checksum(header)) + header[12:]
+    return target_mac + source_mac + b"\x08\x00" + header + udp
+
+
 def build_discover(mac, transaction):
     """Ethernet frame asking every DHCP server for an offer."""
     # 0x8000: please answer by broadcast
@@ -43,14 +58,7 @@ def build_discover(mac, transaction):
     # The same client identifier as Windows sends, so that a server sees this PC and not a new device.
     options = b"\x35\x01\x01" + b"\x3d\x07\x01" + mac + bytes([55, len(wanted)]) + wanted + b"\xff"
     payload = (bootp + _COOKIE + options).ljust(300, b"\x00")
-    source, target = b"\x00" * 4, b"\xff" * 4
-    length = 8 + len(payload)
-    udp = struct.pack("!4H", 68, 67, length, 0) + payload
-    checksum = _checksum(source + target + struct.pack("!BBH", 0, 17, length) + udp) or 0xFFFF
-    udp = udp[:6] + struct.pack("!H", checksum) + udp[8:]
-    header = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + length, secrets.randbelow(65536), 0, 64, 17, 0, source, target)
-    header = header[:10] + struct.pack("!H", _checksum(header)) + header[12:]
-    return npcap.BROADCAST + mac + b"\x08\x00" + header + udp
+    return build_frame(mac, npcap.BROADCAST, "0.0.0.0", "255.255.255.255", 68, 67, payload)
 
 
 def _options(data):
@@ -103,17 +111,19 @@ def parse_offer(frame, transaction):
         return None
     relay = socket.inet_ntoa(bootp[24:28])
     mask = _addresses(options.get(1, b"")[:4])
+    address = socket.inet_ntoa(bootp[16:20])
     try:
-        prefix = f" (/{ipaddress.IPv4Network(f'0.0.0.0/{mask}').prefixlen})" if mask else ""
+        network = ipaddress.IPv4Network(f"{address}/{mask}", strict=False) if mask else None
     except ValueError:
-        prefix = ""
+        network = None
+    prefix = f" (/{network.prefixlen})" if network else ""
 
     def text(code):
         return clean_text(options.get(code, b"").rstrip(b"\x00").decode("utf-8", "replace"))
 
     fields = [
         ("Relayed by", "" if relay == "0.0.0.0" else relay),
-        ("Offered address", socket.inet_ntoa(bootp[16:20])),
+        ("Offered address", address),
         ("Subnet mask", mask + prefix),
         ("Gateway", _addresses(options.get(3, b"")) or "None given"),
         ("DNS servers", _addresses(options.get(6, b"")) or "None given"),
@@ -125,7 +135,11 @@ def parse_offer(frame, transaction):
         ("Vendor options (43)", options.get(43, b"").hex(" ")),
     ]
     server = _addresses(options.get(54, b"")[:4]) or socket.inet_ntoa(packet[12:16])
-    return Offer(server, frame[6:12].hex(":").upper(), [(name, value) for name, value in fields if value])
+    fixed = {server}
+    for code in (3, 6, 42):
+        fixed.update(filter(None, _addresses(options.get(code, b"")).split(", ")))
+    return Offer(server, frame[6:12].hex(":").upper(), [(name, value) for name, value in fields if value],
+                 address, network, tuple(sorted(fixed)))
 
 
 def find_servers(adapter_names, on_offer, stopped=lambda: False):

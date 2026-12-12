@@ -1004,6 +1004,7 @@ class IpTabMixin:
             self._schedule_ip_tab_refresh()
 
     def _launch_elevated_commands(self, commands, title):
+        """Returns the process showing the admin prompt (it ends with an error if refused), or False."""
         try:
             # Unique, unpredictable file name (a fixed name could be swapped out by
             # another process before the elevated PowerShell runs it). BOM so Windows
@@ -1022,9 +1023,11 @@ class IpTabMixin:
                 "-WindowStyle Hidden "
                 f"-ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','{escaped_path}')"
             )
-            subprocess.Popen(["powershell", "-NoProfile", "-Command", ps_script], creationflags=subprocess.CREATE_NO_WINDOW)
+            process = subprocess.Popen(
+                ["powershell", "-NoProfile", "-Command", ps_script], creationflags=subprocess.CREATE_NO_WINDOW
+            )
             self.status_bar.showMessage(f"{title}: admin prompt launched.", 4000)
-            return True
+            return process
         except Exception as e:
             QMessageBox.warning(self, "Error", f"Failed to start elevated window: {str(e)}")
             return False

@@ -1,6 +1,7 @@
-"""DHCP Server Finder card: lists every DHCP server that answers on this network."""
+"""DHCP Server Finder card: lists every DHCP server that answers on this network, and its likely address pool."""
 
 import dhcp_discovery
+import dhcp_pool
 from npcap import npcap_ready
 from ui.tool_base import RunTool
 from ui.widgets import ResultTable
@@ -17,6 +18,7 @@ class DhcpTool(RunTool):
         self.result.copied.connect(show_message)
         self.body.addWidget(self.result, 1)
         self.offers = []  # (adapter name, Offer)
+        self._pools = {}  # (adapter name, server, its MAC) -> rows
         self._errors = []
 
     def start(self):
@@ -28,14 +30,21 @@ class DhcpTool(RunTool):
         if not adapters:
             self.result.set_message("No connected network adapter found.")
             return
-        self.offers, self._errors = [], []
+        self.offers, self._pools, self._errors = [], {}, []
         self.result.clear_rows()
         self.result.set_message(f"Asking on {', '.join(adapters)}…")
 
         def job(worker):
-            self._errors = dhcp_discovery.find_servers(
-                adapters, lambda name, offer: worker.item.emit((name, offer)), worker.stopped
-            )
+            found = []
+
+            def on_offer(name, offer):
+                found.append((name, offer))
+                worker.item.emit((name, offer, None))
+
+            self._errors = dhcp_discovery.find_servers(adapters, on_offer, worker.stopped)
+            if found and not worker.stopped():
+                worker.item.emit(None)
+                dhcp_pool.suggest(found, lambda *item: worker.item.emit(item), worker.stopped)
 
         self.run_job(job)
 
@@ -43,6 +52,7 @@ class DhcpTool(RunTool):
         rows = []
         for name, offer in self.offers:
             rows.append((f"{offer.server}  on {name}", None))
+            rows += self._pools.get((name, offer.server, offer.mac), [])
             rows.append(("MAC address", offer.mac))
             rows.append(("Maker", self._get_vendor(offer.mac)))
             rows += offer.fields
@@ -56,7 +66,15 @@ class DhcpTool(RunTool):
         return any(len(found) > 1 for found in servers.values())
 
     def on_item(self, item):
-        self.offers.append(item)
+        """item: (adapter name, Offer, None), the same with its pool rows, or None once the scan starts."""
+        if item is None:
+            self.result.set_message("Scanning for devices, to guess the address pool…")
+            return
+        name, offer, pool = item
+        if pool is None:
+            self.offers.append((name, offer))
+        else:
+            self._pools[name, offer.server, offer.mac] = pool
         self.result.set_rows(self.rows())
 
     def on_done(self, error, stopped):
@@ -65,7 +83,8 @@ class DhcpTool(RunTool):
             self.result.set_message("More than one DHCP server answered. Unless they are a planned pair, one of them "
                                     "is probably a router that shouldn't be there.", "warning")
         elif self.offers:
-            self.result.set_message("Nothing unexpected: one DHCP server per network. Click a row to copy its value.")
+            self.result.set_message("Nothing unexpected: one DHCP server per network. The suggested pool is a guess. "
+                                    "Click a row to copy its value.")
         elif stopped:
             self.result.set_message("Stopped.")
         elif problem:

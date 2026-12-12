@@ -26,6 +26,7 @@ from npcap import npcap_ready
 from scanner_workers import PingWorker, retain_thread
 from ui import help_text, report_data, theme
 from ui.connection_check_tool import ConnectionCheckTool
+from ui.dhcp_server_tool import DhcpServerTool
 from ui.dhcp_tool import DhcpTool
 from ui.dns_tool import DnsTool
 from ui.site_report_tool import SiteReportTool
@@ -132,6 +133,11 @@ class NetworkToolsTabMixin:
             self.mono_font, self._set_tools_message, lambda: self._connected_adapters(wireless=True), self._vendor_of
         )
         make_tool_box("dhcp", "DHCP Server Finder").addWidget(self.dhcp_tool)
+        self.dhcp_server_tool = DhcpServerTool(
+            self.mono_font, self._set_tools_message, self.settings, lambda: self._connected_adapters(wireless=True),
+            self._vendor_of, self._launch_elevated_commands, self._schedule_ip_tab_refresh,
+        )
+        make_tool_box("dhcp_server", "Temporary DHCP Server").addWidget(self.dhcp_server_tool)
 
         # ---- LLDP ----
         lldp_layout = make_tool_box("lldp", "Switch Port Finder (LLDP / CDP)")
@@ -359,12 +365,12 @@ class NetworkToolsTabMixin:
     TOOLS_MAX_COLUMNS = 3
     # Columns available -> rows of (card, columns it spans). The speed test is wide.
     TOOLS_LAYOUTS = {
-        1: [[("check", 1)], [("lldp", 1)], [("dhcp", 1)], [("ping", 1)], [("trace", 1)], [("dns", 1)],
-            [("wifi", 1)], [("speed", 1)], [("cidr", 1)], [("links", 1)], [("report", 1)]],
-        2: [[("check", 1), ("lldp", 1)], [("dhcp", 1), ("dns", 1)], [("ping", 1), ("trace", 1)], [("wifi", 2)],
-            [("speed", 2)], [("cidr", 1), ("links", 1)], [("report", 2)]],
-        3: [[("check", 1), ("lldp", 1), ("dhcp", 1)], [("ping", 1), ("trace", 1), ("dns", 1)],
-            [("wifi", 2), ("cidr", 1)], [("speed", 2), ("links", 1)], [("report", 3)]],
+        1: [[("check", 1)], [("lldp", 1)], [("dhcp", 1)], [("dhcp_server", 1)], [("ping", 1)], [("trace", 1)],
+            [("dns", 1)], [("wifi", 1)], [("speed", 1)], [("cidr", 1)], [("links", 1)], [("report", 1)]],
+        2: [[("check", 1), ("lldp", 1)], [("dhcp", 1), ("dhcp_server", 1)], [("ping", 1), ("trace", 1)],
+            [("dns", 1), ("cidr", 1)], [("wifi", 2)], [("speed", 2)], [("links", 2)], [("report", 2)]],
+        3: [[("check", 1), ("lldp", 1), ("ping", 1)], [("dhcp", 1), ("dhcp_server", 1), ("dns", 1)],
+            [("wifi", 2), ("trace", 1)], [("speed", 2), ("cidr", 1)], [("links", 1), ("report", 2)]],
     }
 
     def _update_network_tools_layouts(self):

@@ -2,7 +2,7 @@ import csv
 import os
 import sys
 from PyQt6.QtCore import QSettings
-from PyQt6.QtGui import QFont, QIcon
+from PyQt6.QtGui import QFont, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -140,6 +140,7 @@ class NetworkScannerApp(
         except RuntimeError:
             pass
         self.speedtest_tool.shutdown()
+        self.dhcp_server_tool.shutdown()
         self.updates_card.shutdown()
 
         stop_all_threads(timeout_ms=3000)
@@ -233,6 +234,12 @@ class NetworkScannerApp(
         self._update_tab_help()
         self.tabs.currentChanged.connect(self._on_tab_changed)
 
+        for number in range(1, self.tabs.count() + 1):
+            shortcut = QShortcut(QKeySequence(f"F{number}"), self)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(lambda index=number - 1: self.tabs.setCurrentIndex(index))
+            self.tabs.setTabToolTip(number - 1, f"F{number}")
+
         self._build_ip_tab()
         self._build_net_scan_tab()
         self._build_cctv_tab()
@@ -259,7 +266,7 @@ class NetworkScannerApp(
         self.status_bar.addPermanentWidget(self.update_notice)
 
     def _update_tab_help(self):
-        self.tab_help_icon.setToolTip(self._tab_help[self.tabs.currentWidget()])
+        self.tab_help_icon.setToolTip(self._tab_help[self.tabs.currentWidget()] + help_text.TAB_KEYS)
 
     def _make_tab_inner_box(self, parent_layout):
         inner_box = QWidget()

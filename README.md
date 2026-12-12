@@ -19,7 +19,9 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   Tick several and press **Adopt** to do them together. Can also check a device's controller connection and restart it.
 - **Network Tools**
   - Connection Check: tests link, address, router, DNS, internet and VPN in turn, and says where it breaks
-  - DHCP Server Finder: every DHCP server on the network and what it hands out, without changing this PC's address
+  - DHCP Server Finder: every DHCP server on the network and what it hands out, without changing this PC's address.
+    Also guesses its address pool from a quick scan of the devices in use
+  - Temporary DHCP Server: hands out addresses for up to 30 minutes on a network that has no DHCP server
   - Trace Route: delay and loss at every hop, measured until stopped
   - DNS Lookup: compares this PC's DNS servers with public ones
   - Wi-Fi Info: live signal, channel and speed, and the access points in range
@@ -31,7 +33,7 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   - Web links
 - **IP Settings**: change the IP settings of a network adapter, with saved presets.
 
-Point at a **?** icon to see what a tab or tool does.
+Point at a **?** icon to see what a tab or tool does. **F1** to **F6** switch tabs.
 
 ### Online column
 
@@ -117,7 +119,7 @@ Searches don't cross routers or VPNs by themselves: enter those ranges in "Also 
 2. Run `python network_scanner.py`
 
 [Npcap](https://npcap.com) is recommended. Without it, scans fall back to ping and the ARP table, IP conflicts aren't
-found, the DHCP Server Finder doesn't work, and the Switch Port Finder needs administrator rights and takes about a
+found, the DHCP tools don't work, and the Switch Port Finder needs administrator rights and takes about a
 minute.
 
 Tests: `python -m unittest discover -s tests -t .`

@@ -1,5 +1,6 @@
 """Run from the project folder: python -m unittest discover -s tests -t ."""
 
+import ipaddress
 import socket
 import struct
 import unittest
@@ -7,6 +8,7 @@ from unittest import mock
 
 import connection_check as check
 import dhcp_discovery as dhcp
+import dhcp_pool
 import dns_client as dns
 import npcap
 from connection_check import FAILED, OK, SKIPPED, WARNING, Step
@@ -108,6 +110,12 @@ class DhcpTests(unittest.TestCase):
                 "Offered address": "192.168.1.50", "Subnet mask": "255.255.255.0 (/24)", "Gateway": "192.168.1.1",
                 "DNS servers": "192.168.1.1, 8.8.8.8", "Lease time": "1 day", "Domain": "office lan",
             })
+            self.assertEqual((offer.address, str(offer.network)), ("192.168.1.50", "192.168.1.0/24"))
+            self.assertEqual(offer.fixed, ("192.168.1.1", "8.8.8.8"))
+
+    def test_offer_without_a_usable_mask(self):
+        for options in (OPTIONS[:2], [*OPTIONS[:2], (1, bytes([255, 0, 255, 0]))]):
+            self.assertIsNone(dhcp.parse_offer(offer_frame(options), TRANSACTION).network)
 
     def test_other_and_damaged_frames(self):
         whole = offer_frame(OPTIONS)
@@ -130,6 +138,75 @@ class DhcpTests(unittest.TestCase):
         self.assertEqual(found, [("Ethernet", "192.168.1.1")])
         self.assertEqual(len(errors), 1)
         capture.close.assert_called_once()
+
+
+class PoolTests(unittest.TestCase):
+    def guess(self, offered, numbers, network="192.168.1.0/24"):
+        network = ipaddress.IPv4Network(network)
+        pool = dhcp_pool.estimate(network, str(network[offered]), [str(network[n]) for n in numbers], [str(network[1])])
+        base = int(network.network_address)
+        return pool and (int(pool.start) - base, int(pool.end) - base, pool.inside, pool.devices)
+
+    def test_start(self):
+        for expected, offered, numbers in (
+            # mostly above 100, with a few fixed addresses below and a printer near the top
+            (100, 136, [1, 5, 10, 20, *range(101, 136, 2), 250]),
+            (100, 136, [5, 60, 70, 88, *range(100, 136, 2)]),  # fixed addresses right up to the pool
+            (100, 155, [100, 105, 120, *range(150, 161)]),  # one busy stretch inside the pool
+            (150, 162, [20, 30, 40, *range(150, 162)]),
+            (50, 80, [3, 4, *range(50, 80, 3)]),
+            (200, 215, [10, 11, 12, 30, *range(200, 215)]),
+            (2, 30, [1, *range(2, 30)]),  # everything after the router
+            (2, 120, range(2, 250, 8)),  # spread over the whole network
+        ):
+            self.assertEqual(self.guess(offered, numbers)[0], expected, (offered, list(numbers)))
+
+    def test_end_and_count(self):
+        self.assertEqual(self.guess(112, [1, 5, *range(100, 112), 240]), (100, 112, 12, 14))
+
+    def test_address_reserved_outside_the_pool(self):
+        numbers = [1, 2, 3, 5, 10, 11, 12, 103, 110, 112, 139, 154, 162, 166, 170, 179, 191, 195, 197, 200]
+        self.assertEqual(self.guess(5, numbers), (100, 200, 13, 19))
+        # Without a clear majority elsewhere, the offer decides.
+        self.assertEqual(self.guess(5, [2, 3, 5, 6, 7, 8, 103, 110, 112])[0], 2)
+
+    def test_reserved_address_is_mentioned(self):
+        offer = self.offer()
+        offer.address = "192.168.1.5"
+        rows = dict(dhcp_pool.describe(offer, [f"192.168.1.{n}" for n in (5, *range(100, 112))]))
+        self.assertEqual(rows["Suggested pool"], "192.168.1.100 to 192.168.1.111 or higher")
+        self.assertIn("192.168.1.5", rows["Note"])
+
+    def test_larger_network(self):
+        self.assertEqual(self.guess(256 + 130, [5, 10, *range(356, 386, 2)], "10.0.0.0/23")[0], 256 + 100)
+
+    def test_too_few_devices(self):
+        self.assertIsNone(self.guess(100, [1, 100, 101, 102, 103]))
+
+    def offer(self, network="192.168.1.0/24", server="192.168.1.1"):
+        return dhcp.Offer(server, "", [], "192.168.1.112", ipaddress.IPv4Network(network, strict=False), (server,))
+
+    def test_rows_and_one_scan_per_network(self):
+        offers = [("Ethernet", self.offer()), ("Ethernet", self.offer(server="192.168.1.2"))]
+        rows = []
+        with mock.patch.object(dhcp_pool, "scan", return_value=[f"192.168.1.{n}" for n in range(100, 112)]) as scan:
+            dhcp_pool.suggest(offers, lambda _name, _offer, found: rows.append(dict(found)))
+        scan.assert_called_once()
+        self.assertEqual(rows, [{"Suggested pool": "192.168.1.100 to 192.168.1.112 or higher",
+                                 "Based on": "12 of 12 devices found are in this range"}] * 2)
+
+    def test_no_guess(self):
+        rows = []
+        add = lambda _name, _offer, found: rows.append(found[0][1])
+        with mock.patch.object(dhcp_pool, "scan", side_effect=npcap.NpcapError("gone")) as scan:
+            dhcp_pool.suggest([("Ethernet", self.offer("192.168.0.0/16"))], add)
+            scan.assert_not_called()
+            dhcp_pool.suggest([("Ethernet", self.offer())], add)
+        self.assertIn("too large", rows[0])
+        self.assertIn("gone", rows[1])
+        with mock.patch.object(dhcp_pool, "scan", return_value=[]):
+            dhcp_pool.suggest([("Ethernet", self.offer())], add, stopped=lambda: True)
+        self.assertEqual(len(rows), 2)
 
 
 def adapter(name="Ethernet", **changes):

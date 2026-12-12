@@ -37,6 +37,9 @@ MONITOR = """<b>Device Online Monitor</b>
 see when one comes back after a restart.</p>
 <p><b>To add devices:</b> right-click them in Net Scan, CCTV or UniFi and choose <b>Add to monitor</b>.</p>"""
 
+# Added to the help of every tab.
+TAB_KEYS = "<p>Press <b>F1</b> to <b>F6</b> to switch tabs.</p>"
+
 # Cards on the Network Tools tab, by the key used there.
 TOOLS = {
     "check": """<b>Connection Check</b>
@@ -46,7 +49,17 @@ contacts Cloudflare, Google and the test page that Windows itself uses.</p>""",
     "dhcp": """<b>DHCP Server Finder</b>
 <p>Lists every DHCP server on this network, and the settings each one hands out. Use it to find an unwanted second
 one, such as a spare router.</p>
+<p><b>Suggested pool</b> is a guess at the addresses the server hands out. It comes from the address offered to this PC
+and a quick scan of where the other devices are. Check the server itself before giving out fixed addresses: devices
+that are off aren't counted, and many fixed addresses close together can look like a pool.</p>
 <p>It only asks: this PC's address doesn't change. It needs Npcap.</p>""",
+    "dhcp_server": """<b>Temporary DHCP Server</b>
+<p>Makes this PC hand out IP addresses for a while, such as on a test bench or a new site with no router yet.</p>
+<p><b>Don't use it on a network that already has a DHCP server.</b> Devices would get clashing or wrong addresses. The
+app looks for one first, but can't always see it.</p>
+<p>It gives out addresses only: no gateway, DNS or internet. It skips addresses that are in use, and stops by itself
+after 30 minutes at most. Devices keep their address for up to an hour, then look for a DHCP server again.</p>
+<p>It can give this PC a matching static IP, and put the old settings back afterwards. It needs Npcap.</p>""",
     "lldp": """<b>Switch Port Finder</b>
 <p>Shows which switch, port and VLAN this PC's network cable is plugged into.</p>
 <p>It listens for the announcements that managed switches send (LLDP or CDP), so it can take a minute. Unmanaged
