@@ -69,6 +69,8 @@ class NetworkScannerApp(
         self.constant_ping_process = None
         self.tools_grid = None
         self.tools_cards = {}
+        # When each list was last filled, for the site report
+        self._scan_finished_at = self._cctv_finished_at = self._unifi_finished_at = None
         self.common_port_names = {
             21: "ftp",
             22: "ssh",

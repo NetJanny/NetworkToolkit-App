@@ -1163,6 +1163,7 @@ class NetScanTabMixin:
     def finish_arp_scan(self):
         self.device_table.setSortingEnabled(getattr(self, "_sorting_before_scan", True))
         self.progress_bar.setVisible(False)
+        self._scan_finished_at = datetime.now()
         if getattr(self, "_arp_cancel_requested", False):
             self.status_bar.showMessage("ARP scan cancelled.", 5000)
         else:

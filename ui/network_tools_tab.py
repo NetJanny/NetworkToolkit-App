@@ -2,6 +2,7 @@ import ctypes
 import ipaddress
 import os
 import sys
+from datetime import datetime
 
 from PyQt6.QtCore import QProcess, QTimer
 from PyQt6.QtWidgets import (
@@ -23,10 +24,11 @@ from PyQt6.QtWidgets import (
 from lldp_discovery import LldpDiscoveryWorker
 from npcap import npcap_ready
 from scanner_workers import PingWorker, retain_thread
-from ui import help_text, theme
+from ui import help_text, report_data, theme
 from ui.connection_check_tool import ConnectionCheckTool
 from ui.dhcp_tool import DhcpTool
 from ui.dns_tool import DnsTool
+from ui.site_report_tool import SiteReportTool
 from ui.speedtest_tool import SpeedtestTool
 from ui.trace_tool import TraceTool
 from ui.web_links_tool import WebLinksTool
@@ -136,6 +138,7 @@ class NetworkToolsTabMixin:
         self.tools_lldp_worker = None
         self._lldp_rows = []
         self._lldp_several = False
+        self._lldp_found_at = None  # for the site report
         lldp_controls = QHBoxLayout()
         self.tools_lldp_refresh_button = QPushButton("Find Switch Port")
         self.tools_lldp_refresh_button.setMinimumHeight(30)
@@ -249,6 +252,13 @@ class NetworkToolsTabMixin:
         self.web_links_tool = WebLinksTool(self.settings, self._set_tools_message)
         links_layout.addWidget(self.web_links_tool)
 
+        # ---- Site report ----
+        self.site_report_tool = SiteReportTool(
+            self.settings, self._set_tools_message,
+            lambda serials, notes: report_data.collect(self, serials, notes),
+        )
+        make_tool_box("report", "Site Report").addWidget(self.site_report_tool)
+
         theme.mark_primary(self.tools_ping_run_button)
         self.prefill_tools_network_defaults()
         QTimer.singleShot(0, self._update_network_tools_layouts)
@@ -295,7 +305,9 @@ class NetworkToolsTabMixin:
         self.tools_lldp_refresh_button.setEnabled(True)
         if self._lldp_several:
             message += " Several devices answered on one cable, so there is probably an unmanaged switch in between."
-        elif found:
+        if found:
+            self._lldp_found_at = datetime.now()
+        if found and not self._lldp_several:
             message += " Click a row to copy its value."
         self.tools_lldp_result.set_message(message)
 
@@ -332,6 +344,7 @@ class NetworkToolsTabMixin:
 
         self._lldp_rows = []
         self._lldp_several = False
+        self._lldp_found_at = None
         self.tools_lldp_result.clear_rows()
         self.tools_lldp_progress.setRange(0, 0)
         self.tools_lldp_progress.setVisible(True)
@@ -347,11 +360,11 @@ class NetworkToolsTabMixin:
     # Columns available -> rows of (card, columns it spans). The speed test is wide.
     TOOLS_LAYOUTS = {
         1: [[("check", 1)], [("lldp", 1)], [("dhcp", 1)], [("ping", 1)], [("trace", 1)], [("dns", 1)],
-            [("wifi", 1)], [("speed", 1)], [("cidr", 1)], [("links", 1)]],
+            [("wifi", 1)], [("speed", 1)], [("cidr", 1)], [("links", 1)], [("report", 1)]],
         2: [[("check", 1), ("lldp", 1)], [("dhcp", 1), ("dns", 1)], [("ping", 1), ("trace", 1)], [("wifi", 2)],
-            [("speed", 2)], [("cidr", 1), ("links", 1)]],
+            [("speed", 2)], [("cidr", 1), ("links", 1)], [("report", 2)]],
         3: [[("check", 1), ("lldp", 1), ("dhcp", 1)], [("ping", 1), ("trace", 1), ("dns", 1)],
-            [("wifi", 2), ("cidr", 1)], [("speed", 2), ("links", 1)]],
+            [("wifi", 2), ("cidr", 1)], [("speed", 2), ("links", 1)], [("report", 3)]],
     }
 
     def _update_network_tools_layouts(self):

@@ -5,7 +5,9 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
 ## Features
 
 - **Net Scan**: finds devices by ARP and ping, then shows hostname, vendor, ping time and open ports.
-  Right-click a device for browser, SSH, remote desktop and monitoring.
+  Right-click a device for browser, SSH, remote desktop, trace route and monitoring.
+  Asks devices that DNS doesn't know for their own name and model (mDNS, SSDP and NetBIOS), and marks devices that
+  share an IP address.
 - **CCTV**: lists only CCTV devices, grouped as Dahua, Hikvision, Uniview, Ajax and Other, with type
   (camera, PTZ, ANPR, NVR, switch…), model, firmware, serial and whether each one still needs setting up.
   Finds cameras on the wrong subnet too.
@@ -16,6 +18,12 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
 - **UniFi**: finds UniFi access points and other Ubiquiti devices, and registers new ones with your controller.
   Tick several and press **Adopt** to do them together. Can also check a device's controller connection and restart it.
 - **Network Tools**
+  - Connection Check: tests link, address, router, DNS, internet and VPN in turn, and says where it breaks
+  - DHCP Server Finder: every DHCP server on the network and what it hands out, without changing this PC's address
+  - Trace Route: delay and loss at every hop, measured until stopped
+  - DNS Lookup: compares this PC's DNS servers with public ones
+  - Wi-Fi Info: live signal, channel and speed, and the access points in range
+  - Site Report: what the app has found, as one PDF or HTML file
   - Switch Port Finder: the switch, port and VLAN the PC is plugged into (LLDP / CDP)
   - Ping Diagnostics: one-off or constant ping, with targets picked from the last scan
   - Internet Speed Test, with a history grouped by external IP
@@ -35,6 +43,26 @@ Point at a **?** icon to see what a tab or tool does.
 | Grey dash | Not checked yet |
 
 Click a symbol to see its meaning in the status bar.
+
+### IP conflicts
+
+With Npcap, Net Scan checks every address it finds on the local network for a second device. Both get their own row,
+with the address in amber. Ping times and open ports on those rows can come from either device.
+
+### What is sent to the internet
+
+| Tool | Contacts |
+| --- | --- |
+| Connection Check | Cloudflare (1.1.1.1), Google (8.8.8.8) and Microsoft's connection test page |
+| DNS Lookup | Cloudflare, Google and Quad9, if **Compare with public servers** is ticked. Local names are never sent |
+| Trace Route | The target you enter |
+| Speed Test | Ookla |
+| Updates | GitHub |
+
+### Site report
+
+Only includes what was checked since the app was opened. It never contains passwords or camera pictures. Cameras'
+serial numbers and your own Net Scan notes are left out unless you tick them.
 
 ### How cameras are found
 
@@ -87,8 +115,9 @@ Searches don't cross routers or VPNs by themselves: enter those ranges in "Also 
 1. Create a virtual environment in `.venv` and run `pip install -r requirements.txt`
 2. Run `python network_scanner.py`
 
-[Npcap](https://npcap.com) is recommended. Without it, scans fall back to ping and the ARP table, and
-the Switch Port Finder needs administrator rights and takes about a minute.
+[Npcap](https://npcap.com) is recommended. Without it, scans fall back to ping and the ARP table, IP conflicts aren't
+found, the DHCP Server Finder doesn't work, and the Switch Port Finder needs administrator rights and takes about a
+minute.
 
 Tests: `python -m unittest discover -s tests -t .`
 
@@ -128,7 +157,7 @@ Everything the app saves is in `%LOCALAPPDATA%\NetworkToolkit`:
 | File | Contents |
 | --- | --- |
 | `settings.ini` | App settings |
-| `hostcache.json` | Known hostnames and device notes |
+| `hostcache.json` | Known hostnames, models and device notes |
 | `web_links.json` | Web links: `category`, `name`, `url`, `description` |
 | `ip_presets.json` | IP Settings presets |
 | `speedtest_history.json` | Speed test results and notes |

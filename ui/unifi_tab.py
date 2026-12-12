@@ -1,7 +1,7 @@
 """UniFi tab: finds UniFi devices and registers new ones with a controller over SSH."""
 
 import ipaddress
-from datetime import date
+from datetime import date, datetime
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
@@ -233,6 +233,7 @@ class UnifiTabMixin:
     def _on_unifi_finished(self, error):
         cancelled = self._unifi_worker is not None and self._unifi_worker._stop_requested
         self._unifi_worker = None
+        self._unifi_finished_at = datetime.now()
         self.progress_bar.setVisible(False)
         self.arp_scan_button.setEnabled(True)
         self.unifi_find_button.setEnabled(True)

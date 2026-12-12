@@ -115,6 +115,7 @@ class SpeedtestTool(QWidget):
         self._output = []
         self._error = ""
         self._reply = None
+        self.latest = None  # the last test since the app was opened, for the site report
         self._network = None
         data = app_paths.load_json(app_paths.SPEEDTEST_HISTORY_PATH, {})
         tests, notes = data.get("tests"), data.get("notes")
@@ -295,6 +296,7 @@ class SpeedtestTool(QWidget):
         self._set_idle("Click a row to copy its value.")
         self.result.set_rows(result_rows(test))
         self._tests.append(test)
+        self.latest = test
         self._save()
         self._rebuild(open_ip=test["ip"])
 

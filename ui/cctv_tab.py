@@ -285,6 +285,7 @@ class CctvTabMixin:
     def _on_cctv_finished(self, error):
         cancelled = self._cctv_worker is not None and self._cctv_worker._stop_requested
         self._cctv_worker = None
+        self._cctv_finished_at = datetime.now()
         self.progress_bar.setVisible(False)
         self.arp_scan_button.setEnabled(True)
         self.cctv_find_button.setEnabled(True)

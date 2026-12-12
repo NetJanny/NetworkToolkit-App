@@ -75,6 +75,11 @@ spots: below about -67 dBm, calls and video start to suffer.</p>
     "cidr": """<b>CIDR / Subnet Converter</b>
 <p>Works out the details of a subnet.</p>
 <p>Enter a CIDR such as 192.168.1.0/24 in the top row, or an IP address and subnet mask in the second row.</p>""",
+    "report": """<b>Site Report</b>
+<p>Puts what the app has found since it was opened into one file, to hand over or keep after a job.</p>
+<p><b>To use it:</b> run the scans and tools you want in it first, then tick them here.</p>
+<p>It never includes passwords or camera pictures. Serial numbers and your own device notes are only included if you
+tick them.</p>""",
     "links": """<b>Web Links</b>
 <p>Your list of useful web pages, grouped by category.</p>
 <p>Point at a link to see its address.</p>""",
