@@ -12,6 +12,7 @@ from dataclasses import replace
 from PyQt6 import QtCore
 from PyQt6.QtCore import pyqtSignal
 
+import npcap
 from cctv import dahua, hikvision, onvif
 from cctv.models import AJAX, DAHUA, HIKVISION, OTHER, UNIVIEW, CctvDevice, DeviceRegistry, normalize_mac
 from scanner_workers import ArpScanWorker, PortScanWorker
@@ -315,38 +316,22 @@ class CctvDiscoveryWorker(QtCore.QThread):
         if not ips:
             return answers
         try:
-            from scapy.all import ARP, AsyncSniffer, Ether, conf, sendp
-
-            # Chosen by address, and the source given: scapy doesn't know Windows' adapter
-            # ids, and would otherwise use the address of whichever adapter it prefers.
-            adapter = next(i for i in conf.ifaces.values() if i.ip == self._local_ip and i.mac)
-            request = Ether(dst="ff:ff:ff:ff:ff:ff", src=adapter.mac) / ARP(psrc=adapter.ip, hwsrc=adapter.mac, pdst="")
-            packets = []
-            for ip in sorted(ips):
-                packet = request.copy()
-                packet[ARP].pdst = ip
-                packets.append(packet)
-
-            # Listening, not srp(): some Wi-Fi adapters add a VLAN tag to what they receive,
-            # and srp() then doesn't recognise the replies.
-            ready = threading.Event()
-            sniffer = AsyncSniffer(
-                iface=adapter, filter="arp or (vlan and arp)", lfilter=lambda p: ARP in p and p[ARP].psrc in ips,
-                started_callback=ready.set,
+            adapter = next(
+                a for a in npcap.adapters() if a.mac and self._local_ip in (str(address.ip) for address in a.addresses)
             )
-            sniffer.start()
-            if not ready.wait(3):
-                raise RuntimeError("the adapter could not be listened on")
-            try:
+            own_mac = normalize_mac(adapter.mac.hex(":"))
+            with npcap.Capture(adapter, npcap.ARP_FILTER) as capture:
                 for _ in range(2):  # twice, as Wi-Fi often loses broadcasts
-                    sendp(packets, iface=adapter, verbose=0)
-                    time.sleep(self.ARP_SECONDS / 2)
-            finally:
-                replies = sniffer.stop()
-            for reply in replies:
-                mac = normalize_mac(reply[ARP].hwsrc)
-                if mac and mac != normalize_mac(adapter.mac):
-                    answers.setdefault(reply[ARP].psrc, set()).add(mac)
+                    for ip in sorted(ips):
+                        capture.send(npcap.build_arp_request(adapter.mac, self._local_ip, ip))
+                    for frame in capture.frames(self.ARP_SECONDS / 2):
+                        # Requests count too: they show who uses the address just as well.
+                        sighting = npcap.parse_arp(frame) if frame else None
+                        if sighting is None or sighting[1] not in ips:
+                            continue
+                        mac = normalize_mac(sighting[2])
+                        if mac and mac != own_mac:
+                            answers.setdefault(sighting[1], set()).add(mac)
         except StopIteration:
             self.status_update.emit("Could not check for shared addresses: this adapter isn't available to Npcap.")
         except Exception as exc:  # no Npcap, or an adapter it can't use: the search itself still counts

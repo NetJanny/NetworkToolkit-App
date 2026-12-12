@@ -3,7 +3,7 @@ Builds NetworkToolkit with PyInstaller.
 
 Default: folder build (NetworkToolkit_Builds\NetworkToolkit\NetworkToolkit.exe + _internal\).
   Starts much faster, because a one-file exe has to unpack ~70 MB (PyQt6, numpy,
-  matplotlib, scapy) to a temp folder on every single launch.
+  matplotlib) to a temp folder on every single launch.
 
   .\build_app.ps1            # folder build (fast startup)  -> share the whole folder
   .\build_app.ps1 -OneFile   # single exe (slower startup)

@@ -1,4 +1,3 @@
-scapy
 netifaces2
 PyQt6
 cryptography>=44,<52

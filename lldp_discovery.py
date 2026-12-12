@@ -10,34 +10,18 @@ administrator rights and always records for a fixed 62 seconds.
 """
 
 import json
-import os
 import re
 import struct
 import subprocess
-import threading
 import time
 
 from PyQt6 import QtCore
 from PyQt6.QtCore import pyqtSignal
 
+import npcap
+
 LLDP_MULTICAST = "01:80:c2:00:00:0e"
 CAPTURE_FILTER = "ether proto 0x88cc or ether dst 01:00:0c:cc:cc:cc"
-
-
-def npcap_ready():
-    """True if Npcap is installed and usable by this (possibly non-admin) process."""
-    system32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
-    if not any(os.path.exists(os.path.join(system32, *p)) for p in (("Npcap", "wpcap.dll"), ("wpcap.dll",))):
-        return False
-    try:
-        import ctypes
-        import winreg
-
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\npcap\Parameters") as key:
-            admin_only = bool(winreg.QueryValueEx(key, "AdminOnly")[0])
-        return not admin_only or bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except OSError:
-        return True
 
 
 # --------------------------------------------------------------------- parsing
@@ -233,6 +217,7 @@ class LldpDiscoveryWorker(QtCore.QThread):
     LISTEN_SECONDS = 65  # one full CDP interval
     ENOUGH_SECONDS = 35  # one full LLDP interval: stop here if anything has answered
     SETTLE_SECONDS = 2  # after an answer, wait this long for a second protocol
+    TURN_SECONDS = 0.2  # listening to one adapter before looking at the next
     MODULE_SECONDS = 62
 
     def __init__(self, adapters, use_npcap=True):
@@ -270,85 +255,69 @@ class LldpDiscoveryWorker(QtCore.QThread):
 
     def _listen(self):
         self.progress.emit(0, self.LISTEN_SECONDS, "Opening the network adapter…")
-        from scapy.all import AsyncSniffer, Raw, conf, sendp
-
-        lock = threading.Lock()
         seen = set()
         answered = set()
-        last_answer = [0.0]
+        last_answer = 0.0
         own_macs = {}
-        sniffers = []
+        captures = {}
         errors = []
 
-        for name in self.adapters:
-            try:
-                own_macs[name] = str(conf.ifaces.dev_from_name(name).mac or "").upper().replace("-", ":")
-            except Exception as exc:
-                errors.append(f"{name}: {exc}")
-        ignore = {mac for mac in own_macs.values() if mac}
-
-        def handler(adapter):
-            def on_packet(packet):
-                parsed = parse_frame(bytes(getattr(packet, "original", b"") or bytes(packet)))
-                if parsed is None or parsed[1] in ignore:
-                    return
-                protocol, source, info = parsed
-                key = (adapter, protocol, info.get("Chassis ID") or info.get("Device name") or source, info.get("Port"))
-                with lock:
-                    if key in seen:
-                        return
-                    seen.add(key)
-                    answered.add(adapter)
-                    last_answer[0] = time.monotonic()
-                self.neighbour_found.emit(adapter, protocol, info)
-            return on_packet
-
         def announce(ttl):
-            for adapter in listening:
-                if own_macs.get(adapter):
+            for name, capture in captures.items():
+                if own_macs[name]:
                     try:
-                        sendp(Raw(build_announcement(own_macs[adapter], ttl)), iface=adapter, verbose=0)
-                    except Exception:
+                        capture.send(build_announcement(own_macs[name], ttl))
+                    except npcap.NpcapError:
                         pass  # only a speed-up: normal announcements still arrive
 
-        listening = []
-        for name in own_macs:
-            ready = threading.Event()
-            sniffer = AsyncSniffer(
-                iface=name, filter=CAPTURE_FILTER, store=False, prn=handler(name), started_callback=ready.set
-            )
-            sniffer.start()
-            if ready.wait(5):
-                sniffers.append(sniffer)
-                listening.append(name)
-            else:
-                errors.append(f"{name}: {getattr(sniffer, 'exception', None) or 'could not start listening'}")
-
-        if not sniffers:
-            raise RuntimeError("; ".join(errors) or "no wired adapter to listen on")
-
-        start = time.monotonic()
-        label = ", ".join(listening)
         try:
+            available = npcap.adapters()
+            for name in self.adapters:
+                try:
+                    adapter = npcap.find_adapter(name, available)
+                    captures[name] = npcap.Capture(adapter, CAPTURE_FILTER)
+                    own_macs[name] = _mac(adapter.mac)
+                except npcap.NpcapError as exc:
+                    errors.append(str(exc))
+            ignore = {mac for mac in own_macs.values() if mac}
+
+            start = time.monotonic()
             announce(ttl=120)
             while not self._stop_requested:
-                elapsed = time.monotonic() - start
+                if not captures:
+                    raise RuntimeError("; ".join(errors) or "no wired adapter to listen on")
+                now = time.monotonic()
+                elapsed = now - start
                 if elapsed >= self.LISTEN_SECONDS:
                     break
-                with lock:
-                    settled = bool(answered) and time.monotonic() - last_answer[0] >= self.SETTLE_SECONDS
-                    everyone = len(answered) == len(listening)
-                if settled and (everyone or elapsed >= self.ENOUGH_SECONDS):
+                settled = bool(answered) and now - last_answer >= self.SETTLE_SECONDS
+                if settled and (answered >= captures.keys() or elapsed >= self.ENOUGH_SECONDS):
                     break
-                self.progress.emit(int(elapsed), self.LISTEN_SECONDS, f"Listening on {label}…")
-                time.sleep(0.2)
+                self.progress.emit(int(elapsed), self.LISTEN_SECONDS, f"Listening on {', '.join(captures)}…")
+
+                for name, capture in list(captures.items()):
+                    try:
+                        frames = [frame for frame in capture.frames(self.TURN_SECONDS) if frame]
+                    except npcap.NpcapError as exc:  # unplugged USB adapter, say: carry on with the others
+                        errors.append(f"{name}: {exc}")
+                        captures.pop(name).close()
+                        continue
+                    for frame in frames:
+                        parsed = parse_frame(frame)
+                        if parsed is None or parsed[1] in ignore:
+                            continue
+                        protocol, source, info = parsed
+                        key = (name, protocol, info.get("Chassis ID") or info.get("Device name") or source,
+                               info.get("Port"))
+                        if key not in seen:
+                            seen.add(key)
+                            answered.add(name)
+                            last_answer = time.monotonic()
+                            self.neighbour_found.emit(name, protocol, info)
         finally:
             announce(ttl=0)  # tell the switch to forget us straight away
-            for sniffer in sniffers:
-                try:
-                    sniffer.stop(join=False)
-                except Exception:
-                    pass
+            for capture in captures.values():
+                capture.close()
         return len(seen)
 
     # -- PSDiscoveryProtocol ---------------------------------------------------

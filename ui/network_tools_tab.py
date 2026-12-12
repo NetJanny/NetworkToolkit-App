@@ -20,7 +20,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from lldp_discovery import LldpDiscoveryWorker, npcap_ready
+from lldp_discovery import LldpDiscoveryWorker
+from npcap import npcap_ready
 from scanner_workers import PingWorker, retain_thread
 from ui import theme
 from ui.speedtest_tool import SpeedtestTool

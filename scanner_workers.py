@@ -10,6 +10,8 @@ import time
 from PyQt6 import QtCore
 from PyQt6.QtCore import pyqtSignal
 
+import npcap
+
 
 # QThread objects must outlive the OS thread they run. If the last Python reference
 # to a running QThread is dropped (e.g. `self.worker = None` in a finished-slot, or a
@@ -111,10 +113,11 @@ class ArpScanWorker(QtCore.QThread):
         finally:
             self.scan_finished.emit()
 
-    # Raw ARP requests are cheap; send this many per srp() call. Each call costs
-    # (send time + RAW_ARP_TIMEOUT), so a /24 now takes ~1.5 s instead of 6 x 1 s.
+    # Raw ARP requests are cheap: send this many, then listen for RAW_ARP_TIMEOUT. The gap
+    # between two keeps switches from treating the burst as a broadcast storm.
     RAW_ARP_BATCH = 256
     RAW_ARP_TIMEOUT = 1.5
+    RAW_ARP_GAP = 0.001
     PING_SWEEP_MAX_WORKERS = 64
 
     def arp_scan(self, network, scanned_so_far):
@@ -156,43 +159,48 @@ class ArpScanWorker(QtCore.QThread):
         """Hook for scans that only care about devices answering ARP (the CCTV tab)."""
         return True
 
-    def _raw_arp_pass(self, network, hosts, progress_base, progress_span):
-        from scapy.all import ARP, Ether, srp
+    def _open_arp(self, network):
+        """(capture, source MAC, source IP) on the chosen adapter, or else on the one
+        Windows would use for this network."""
+        net = ipaddress.IPv4Network(network, strict=False)
 
-        attempt_kwargs = []
+        def start(adapter):
+            source_ip = adapter.source_ip(net)
+            if not adapter.mac or not source_ip:
+                raise npcap.NpcapError(f"{adapter.name} has no MAC or IPv4 address")
+            return npcap.Capture(adapter, npcap.ARP_FILTER), adapter.mac, source_ip
+
         if self.iface:
-            attempt_kwargs.append({"iface": self.iface})
-        attempt_kwargs.append({})
-        warned_iface_fallback = False
+            try:
+                return start(npcap.find_adapter(self.iface))
+            except npcap.NpcapError as exc:
+                self.status_update.emit(
+                    f"Selected interface scan failed ({exc}); retrying with auto-selected adapter."
+                )
+        return start(npcap.adapter_for(net))
 
-        for i in range(0, len(hosts), self.RAW_ARP_BATCH):
-            if self._stop_requested:
-                return
-            batch = hosts[i:i + self.RAW_ARP_BATCH]
-            packets = [Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=str(ip)) for ip in batch]
+    def _raw_arp_pass(self, network, hosts, progress_base, progress_span):
+        wanted = {str(ip) for ip in hosts}
+        capture, source_mac, source_ip = self._open_arp(network)
+        with capture:
+            for i in range(0, len(hosts), self.RAW_ARP_BATCH):
+                batch = hosts[i:i + self.RAW_ARP_BATCH]
+                for ip in batch:
+                    if self._stop_requested:
+                        return
+                    capture.send(npcap.build_arp_request(source_mac, source_ip, str(ip)))
+                    time.sleep(self.RAW_ARP_GAP)
 
-            result = None
-            last_error = None
-            for extra in attempt_kwargs:
-                try:
-                    result = srp(packets, timeout=self.RAW_ARP_TIMEOUT, verbose=0, **extra)[0]
-                    break
-                except Exception as exc:
-                    last_error = exc
-                    if extra.get("iface") and not warned_iface_fallback:
-                        self.status_update.emit(
-                            f"Selected interface scan failed ({exc}); retrying with auto-selected adapter."
-                        )
-                        warned_iface_fallback = True
-            if result is None:
-                raise last_error or RuntimeError("srp failed")
+                for frame in capture.frames(self.RAW_ARP_TIMEOUT):
+                    if self._stop_requested:
+                        return
+                    reply = npcap.parse_arp(frame) if frame else None
+                    if reply and reply[0] == npcap.ARP_REPLY and reply[1] in wanted:
+                        self._emit_device(reply[1], reply[2])
 
-            for _, received in result:
-                self._emit_device(received.psrc, received.hwsrc)
-
-            done = min(len(hosts), i + len(batch))
-            self.progress_update.emit(progress_base + int(progress_span * done / len(hosts)))
-            self.current_ip_update.emit(f"ARP: {done}/{len(hosts)} in {network} ({len(self._emitted_ips)} found)")
+                done = min(len(hosts), i + len(batch))
+                self.progress_update.emit(progress_base + int(progress_span * done / len(hosts)))
+                self.current_ip_update.emit(f"ARP: {done}/{len(hosts)} in {network} ({len(self._emitted_ips)} found)")
 
     def _prefer_compatibility_scan(self):
         identifier = f"{self.iface} {self.iface_label}".lower()
