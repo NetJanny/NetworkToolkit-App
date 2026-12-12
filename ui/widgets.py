@@ -1,7 +1,7 @@
 """Small widgets shared by several tabs and tools."""
 
 from PyQt6.QtCore import QEvent, Qt, pyqtSignal
-from PyQt6.QtGui import QCursor, QStandardItem, QStandardItemModel
+from PyQt6.QtGui import QColor, QCursor, QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -204,8 +204,11 @@ class ResultTable(QWidget):
 
     copied = pyqtSignal(str)
 
-    def __init__(self, mono_font, message=""):
+    def __init__(self, mono_font, message="", wrap=False):
+        """wrap: show long values on several lines."""
         super().__init__()
+        self._rows = []
+        self._message_color = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
@@ -229,6 +232,10 @@ class ResultTable(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.verticalHeader().setDefaultSectionSize(26)
+        if wrap:
+            self.table.verticalHeader().setMinimumSectionSize(26)
+            self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.table.setWordWrap(wrap)
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -237,20 +244,41 @@ class ResultTable(QWidget):
         self.table.cellClicked.connect(self._copy_row)
         layout.addWidget(self.table, 1)
 
-    def set_message(self, text):
+    def set_message(self, text, color=None):
+        """color: name of a theme colour, to make it stand out."""
+        self._message_color = color
         self.message_label.setText(text)
+        self._paint_message()
+
+    def _paint_message(self):
+        color = self._message_color
+        self.message_label.setStyleSheet(f"color: {theme.colors()[color]}; font-weight: 600;" if color else "")
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        # Colours picked for the old theme may not be readable on the new one.
+        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "table"):
+            if self._message_color:
+                self._paint_message()
+            if any(len(row) > 2 for row in self._rows):
+                self.set_rows(self._rows)
 
     def clear_rows(self):
         self.set_rows([])
 
     def set_rows(self, rows):
-        """rows: [(name, value)]; a value of None makes the name a section heading."""
+        """rows: [(name, value)]; a value of None makes the name a section heading.
+
+        A third item names the theme colour for the name."""
+        self._rows = rows
         self.table.clearSpans()
         self.table.setRowCount(0)
-        for name, value in rows:
+        for name, value, *color in rows:
             row = self.table.rowCount()
             self.table.insertRow(row)
             name_item = QTableWidgetItem(name)
+            if color:
+                name_item.setForeground(QColor(theme.colors()[color[0]]))
             self.table.setItem(row, 0, name_item)
             if value is None:
                 font = name_item.font()

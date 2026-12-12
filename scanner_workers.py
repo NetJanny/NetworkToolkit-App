@@ -57,6 +57,33 @@ def stop_all_threads(timeout_ms=3000):
             pass
 
 
+class TaskWorker(QtCore.QThread):
+    """Runs job(worker) on a thread. The job reports with `worker.item.emit(anything)` and
+    should return soon once `worker.stopped()` is true."""
+
+    item = pyqtSignal(object)
+    done = pyqtSignal(str)  # error text
+
+    def __init__(self, job):
+        super().__init__()
+        self._job = job
+        self._stop_requested = False
+
+    def request_stop(self):
+        self._stop_requested = True
+
+    def stopped(self):
+        return self._stop_requested
+
+    def run(self):
+        error = ""
+        try:
+            self._job(self)
+        except Exception as exc:
+            error = str(exc) or type(exc).__name__
+        self.done.emit(error)
+
+
 _MAC_RE = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
 
 

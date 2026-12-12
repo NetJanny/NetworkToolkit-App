@@ -1,4 +1,3 @@
-import base64
 import ipaddress
 import json
 import os
@@ -24,6 +23,7 @@ from PyQt6.QtWidgets import (
 )
 
 import app_paths
+from windows_net import run_powershell_json
 
 
 _PRIVATE_LAN_NETWORKS = (
@@ -79,23 +79,6 @@ def _is_private_lan_ip(ip):
     except ValueError:
         return False
     return any(addr in net for net in _PRIVATE_LAN_NETWORKS)
-
-
-def _run_powershell_json(script, timeout=20):
-    """Run a PowerShell script (passed encoded, so no quoting pitfalls) and parse its JSON output."""
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    result = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    if result.returncode != 0 or not (result.stdout or "").strip():
-        return None
-    return json.loads(result.stdout)
 
 
 def _dhcp_mode(value):
@@ -468,7 +451,7 @@ class IpTabMixin:
         default_iface = None
         default_index = ""
         try:
-            payload = _run_powershell_json(_INVENTORY_PS)
+            payload = run_powershell_json(_INVENTORY_PS)
             if not isinstance(payload, dict):
                 self._windows_interface_inventory = {}
                 self._default_interface_id = None

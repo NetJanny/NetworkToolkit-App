@@ -39,6 +39,14 @@ see when one comes back after a restart.</p>
 
 # Cards on the Network Tools tab, by the key used there.
 TOOLS = {
+    "check": """<b>Connection Check</b>
+<p>Tests this PC's connection one step at a time and says where it breaks.</p>
+<p>It checks the link, IP address, router, DNS servers, internet, web access and VPN. For the internet steps it
+contacts Cloudflare, Google and the test page that Windows itself uses.</p>""",
+    "dhcp": """<b>DHCP Server Finder</b>
+<p>Lists every DHCP server on this network, and the settings each one hands out. Use it to find an unwanted second
+one, such as a spare router.</p>
+<p>It only asks: this PC's address doesn't change. It needs Npcap.</p>""",
     "lldp": """<b>Switch Port Finder</b>
 <p>Shows which switch, port and VLAN this PC's network cable is plugged into.</p>
 <p>It listens for the announcements that managed switches send (LLDP or CDP), so it can take a minute. Unmanaged

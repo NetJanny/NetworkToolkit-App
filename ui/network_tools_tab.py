@@ -24,6 +24,8 @@ from lldp_discovery import LldpDiscoveryWorker
 from npcap import npcap_ready
 from scanner_workers import PingWorker, retain_thread
 from ui import help_text, theme
+from ui.connection_check_tool import ConnectionCheckTool
+from ui.dhcp_tool import DhcpTool
 from ui.speedtest_tool import SpeedtestTool
 from ui.web_links_tool import WebLinksTool
 from ui.widgets import NoWheelComboBox, RecentCombo, ResultTable, TargetPicker, add_card_help
@@ -114,6 +116,16 @@ class NetworkToolsTabMixin:
             add_card_help(box, help_text.TOOLS[key])
             self.tools_cards[key] = box
             return box_layout
+
+        # ---- Connection check ----
+        self.connection_check_tool = ConnectionCheckTool(self.mono_font, self._set_tools_message)
+        make_tool_box("check", "Connection Check").addWidget(self.connection_check_tool)
+
+        # ---- DHCP ----
+        self.dhcp_tool = DhcpTool(
+            self.mono_font, self._set_tools_message, lambda: self._connected_adapters(wireless=True), self._vendor_of
+        )
+        make_tool_box("dhcp", "DHCP Server Finder").addWidget(self.dhcp_tool)
 
         # ---- LLDP ----
         lldp_layout = make_tool_box("lldp", "Switch Port Finder (LLDP / CDP)")
@@ -229,16 +241,19 @@ class NetworkToolsTabMixin:
 
     COMMON_MASKS = ["255.255.255.254", "255.255.255.252", "255.255.255.0", "255.255.0.0", "255.0.0.0"]
 
-    def _lldp_adapters(self):
-        """Names of the connected wired adapters; physical ones if there are any."""
-        wired = {
+    def _vendor_of(self, mac):
+        return self.oui_dict.get(mac.upper().replace(":", "")[:6], "Unknown")
+
+    def _connected_adapters(self, wireless=False):
+        """Names of the connected adapters, wired only or Wi-Fi too; physical ones if there are any."""
+        found = {
             name: data.get("description", "").lower()
             for name, data in getattr(self, "_windows_interface_inventory", {}).items()
-            if not data.get("wireless")
+            if wireless or not data.get("wireless")
         }
         virtual = ("virtual", "hyper-v", "vmware", "vpn", "tap-", "wireguard", "tunnel")
-        physical = [name for name, description in wired.items() if not any(word in description for word in virtual)]
-        return physical or list(wired)
+        physical = [name for name, description in found.items() if not any(word in description for word in virtual)]
+        return physical or list(found)
 
     def _on_lldp_progress(self, elapsed, total, message):
         self.tools_lldp_progress.setRange(0, total)
@@ -276,7 +291,7 @@ class NetworkToolsTabMixin:
             self.tools_lldp_worker.request_stop()
             return
 
-        adapters = self._lldp_adapters()
+        adapters = self._connected_adapters()
         if not adapters:
             self.tools_lldp_result.set_message(
                 "No connected wired adapter found. LLDP only works over a network cable, not Wi-Fi."
@@ -317,9 +332,10 @@ class NetworkToolsTabMixin:
     TOOLS_MAX_COLUMNS = 3
     # Columns available -> rows of (card, columns it spans). The speed test is wide.
     TOOLS_LAYOUTS = {
-        1: [[("lldp", 1)], [("ping", 1)], [("speed", 1)], [("cidr", 1)], [("links", 1)]],
-        2: [[("lldp", 1), ("ping", 1)], [("speed", 2)], [("cidr", 1), ("links", 1)]],
-        3: [[("lldp", 1), ("ping", 1), ("cidr", 1)], [("speed", 2), ("links", 1)]],
+        1: [[("check", 1)], [("lldp", 1)], [("dhcp", 1)], [("ping", 1)], [("speed", 1)], [("cidr", 1)],
+            [("links", 1)]],
+        2: [[("check", 1), ("lldp", 1)], [("dhcp", 1), ("ping", 1)], [("speed", 2)], [("cidr", 1), ("links", 1)]],
+        3: [[("check", 1), ("lldp", 1), ("dhcp", 1)], [("ping", 1), ("cidr", 1), ("links", 1)], [("speed", 3)]],
     }
 
     def _update_network_tools_layouts(self):
