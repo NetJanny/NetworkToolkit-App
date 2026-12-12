@@ -33,8 +33,9 @@ except ImportError:
 
 from continuous_ping_worker import ContinuousPingStatsWorker
 from scanner_workers import HostnameWorker, retain_thread
-from ui import theme
+from ui import help_text, theme
 from ui.net_scan_tab import KeepForegroundDelegate
+from ui.widgets import HelpIcon
 
 ROW_HEIGHT = 30
 
@@ -147,6 +148,7 @@ class DeviceOnlineToolWindow(QMainWindow):
         for button in (self.start_stop_button, self.delete_button, self.export_button):
             button.setMinimumHeight(30)
             top_bar.addWidget(button)
+        top_bar.addWidget(HelpIcon(help_text.MONITOR))
         main_layout.addLayout(top_bar)
 
         self.table = QTableWidget()

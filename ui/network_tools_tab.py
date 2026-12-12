@@ -23,10 +23,10 @@ from PyQt6.QtWidgets import (
 from lldp_discovery import LldpDiscoveryWorker
 from npcap import npcap_ready
 from scanner_workers import PingWorker, retain_thread
-from ui import theme
+from ui import help_text, theme
 from ui.speedtest_tool import SpeedtestTool
 from ui.web_links_tool import WebLinksTool
-from ui.widgets import NoWheelComboBox, RecentCombo, ResultTable, TargetPicker
+from ui.widgets import NoWheelComboBox, RecentCombo, ResultTable, TargetPicker, add_card_help
 
 
 class NetworkToolsTabMixin:
@@ -111,6 +111,7 @@ class NetworkToolsTabMixin:
             box_layout = QVBoxLayout(box)
             box_layout.setContentsMargins(8, 8, 8, 8)
             box_layout.setSpacing(8)
+            add_card_help(box, help_text.TOOLS[key])
             self.tools_cards[key] = box
             return box_layout
 
@@ -492,6 +493,7 @@ class NetworkToolsTabMixin:
         ])
 
     def _on_tab_changed(self, index):
+        self._update_tab_help()
         if self.tabs.widget(index) is self.network_tools_tab:
             QTimer.singleShot(0, self._update_network_tools_layouts)
             self.web_links_tool.reload_if_changed()

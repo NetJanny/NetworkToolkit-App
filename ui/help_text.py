@@ -1,0 +1,73 @@
+"""What each tab and tool does: the text behind the "?" icons. Short HTML, so that Qt wraps it."""
+
+NET_SCAN = """<b>Net Scan</b>
+<p>Finds the devices on a network and shows their name, maker, ping time and open ports.</p>
+<p><b>To use it:</b> choose a network adapter, check the targets, then press <b>ARP Scan Network</b>.</p>
+<p>Right-click a device to open its web page, connect by SSH or remote desktop, scan its ports or monitor it.
+Tick several devices to act on them together.</p>"""
+
+CCTV = """<b>CCTV</b>
+<p>Finds cameras and recorders only, including ones on the wrong subnet, and shows which still need setting up.</p>
+<p><b>To use it:</b> press <b>Find Cameras</b>. Tick cameras and use <b>Actions</b>, or right-click one.</p>
+<p>Dahua cameras can be given a password, IP address and time from here. Click a Dahua camera's status to see
+its picture.</p>"""
+
+UNIFI = """<b>UniFi</b>
+<p>Finds UniFi access points and other Ubiquiti devices, and points new ones at your controller.</p>
+<p><b>To use it:</b> enter your controller's address, press <b>Find UniFi Devices</b>, tick the new ones and press
+<b>Adopt</b>. Then accept them in the controller.</p>
+<p><b>Check Status</b> logs in to a device to see whether it can reach its controller.</p>"""
+
+NETWORK_TOOLS = """<b>Network Tools</b>
+<p>Small tools for testing a connection and looking things up.</p>
+<p>Point at the <b>?</b> beside a tool's name to see what it does.</p>"""
+
+IP_SETTINGS = """<b>IP Settings</b>
+<p>Changes this PC's own IP address, for example to reach a device on another subnet.</p>
+<p><b>To use it:</b> choose a network interface, fill in the boxes or pick a preset, then press
+<b>Apply IP Settings</b>.</p>
+<p><b>Set DHCP</b> goes back to getting an address automatically.</p>"""
+
+SETTINGS = """<b>Settings</b>
+<p>How the app looks, how it scans, and updates. Changes are saved straight away.</p>
+<p>The list on the right shows the device names remembered from earlier scans.</p>"""
+
+MONITOR = """<b>Device Online Monitor</b>
+<p>Keeps pinging the devices you add, and graphs their response times. Use it to catch a device that drops out, or to
+see when one comes back after a restart.</p>
+<p><b>To add devices:</b> right-click them in Net Scan, CCTV or UniFi and choose <b>Add to monitor</b>.</p>"""
+
+# Cards on the Network Tools tab, by the key used there.
+TOOLS = {
+    "lldp": """<b>Switch Port Finder</b>
+<p>Shows which switch, port and VLAN this PC's network cable is plugged into.</p>
+<p>It listens for the announcements that managed switches send (LLDP or CDP), so it can take a minute. Unmanaged
+switches don't send any, and it doesn't work over Wi-Fi.</p>""",
+    "ping": """<b>Ping Diagnostics</b>
+<p>Checks whether a device answers, and how quickly.</p>
+<p><b>Run Ping Test</b> sends the number of pings in Count to every target. <b>Start Constant Ping</b> pings the first
+target until you press Stop.</p>""",
+    "speed": """<b>Internet Speed Test</b>
+<p>Measures this connection's download speed, upload speed and ping.</p>
+<p>Past results are kept by external IP address, so each site has its own history.</p>""",
+    "cidr": """<b>CIDR / Subnet Converter</b>
+<p>Works out the details of a subnet.</p>
+<p>Enter a CIDR such as 192.168.1.0/24 in the top row, or an IP address and subnet mask in the second row.</p>""",
+    "links": """<b>Web Links</b>
+<p>Your list of useful web pages, grouped by category.</p>
+<p>Point at a link to see its address.</p>""",
+}
+
+PERFORMANCE = """<b>Performance</b>
+<p><b>Max Threads:</b> how many devices are pinged or port-scanned at once.</p>
+<p><b>Scan Chunk Size:</b> how many addresses each step of an ARP scan covers.</p>
+<p>Higher is faster, but a slow network or VPN may miss devices. If that happens, lower them.</p>"""
+
+SCANNING = """<b>Scanning Settings</b>
+<p><b>Ports to scan:</b> the ports checked on each device in Net Scan.</p>
+<p><b>Auto-start port scan:</b> checks those ports as soon as an ARP scan finishes.</p>"""
+
+MAINTENANCE = """<b>Cache And Maintenance</b>
+<p><b>App cache:</b> forgets the device names this app remembers from earlier scans.</p>
+<p><b>PC cache:</b> clears the addresses and DNS lookups Windows remembers. Useful after a device or address has been
+changed. It may need administrator rights.</p>"""

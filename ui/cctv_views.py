@@ -38,9 +38,9 @@ def camera_title(device):
 
 
 class SnapshotPoller(QtCore.QThread):
-    """Fetches a picture every few seconds until stopped, or until the login is refused."""
+    """Fetches a picture every INTERVAL seconds until stopped, or until the login is refused."""
 
-    INTERVAL = 3.0
+    INTERVAL = 1.5
 
     picture = pyqtSignal(bytes)
     problem = pyqtSignal(str, bool)  # message, login refused
@@ -195,7 +195,7 @@ class CameraView(QWidget):
 
     def _on_picture(self, jpeg):
         self._seen = time.strftime("%H:%M:%S")
-        self.status.setText(f"Updated {self._seen}, refreshing every {SnapshotPoller.INTERVAL:.0f} seconds")
+        self.status.setText(f"Updated {self._seen}, refreshing every {SnapshotPoller.INTERVAL:g} seconds")
         self.picture.set_jpeg(jpeg)
         self.picture_taken.emit(jpeg)
         if not self._login_confirmed:
@@ -294,6 +294,7 @@ class LiveViewWindow(QWidget):
 
     FIRST_FRAME_SECONDS = 15
     STALLED_SECONDS = 6
+    FRAME_MS = 33  # at most about 30 pictures a second
 
     def __init__(self, parent, device, login, cached):
         super().__init__(parent, Qt.WindowType.Window)
@@ -303,6 +304,7 @@ class LiveViewWindow(QWidget):
         self._login = None  # set once the camera has accepted it
         self._player = self._sink = None
         self._frames = 0
+        self._last_frame = None  # when the frame on screen belongs in the stream
 
         layout = QVBoxLayout(self)
         self.view = CameraView(device, QSize(960, 540), login, cached)
@@ -321,6 +323,8 @@ class LiveViewWindow(QWidget):
 
         self._timeout = QtCore.QTimer(self, singleShot=True)
         self._timeout.timeout.connect(lambda: self._failed("No video arrived from the camera."))
+        self._next_frame = QtCore.QTimer(self, singleShot=True)
+        self._next_frame.timeout.connect(self._show_latest_frame)
         self.view.login_worked.connect(self._start_video)
         # No snapshot to check the login with: the stream may still work.
         self.view.problem.connect(lambda _message: self._start_video(self.view.login))
@@ -338,7 +342,7 @@ class LiveViewWindow(QWidget):
         from PyQt6.QtMultimedia import QMediaPlayer, QPlaybackOptions, QVideoSink
 
         self._stop_player()
-        self._frames = 0
+        self._frames, self._last_frame = 0, None
         self.view.status.setText("Starting live video…")
         player = self._player = QMediaPlayer(self)
         _silence_ffmpeg()
@@ -349,7 +353,6 @@ class LiveViewWindow(QWidget):
         # Closing waits for a read in progress, so this is how long a dead camera can hold it up.
         options.setNetworkTimeout(3000)
         player.setPlaybackOptions(options)
-        sink.videoFrameChanged.connect(self._on_frame)
         # Qt's own error text can contain the address, and with it the password.
         player.errorOccurred.connect(lambda *_: self._failed("The video stream stopped or could not be opened."))
         player.mediaStatusChanged.connect(self._on_media_status)
@@ -360,10 +363,26 @@ class LiveViewWindow(QWidget):
         player.setSource(url)
         player.play()
         self._timeout.start(self.FIRST_FRAME_SECONDS * 1000)
+        self._next_frame.start(self.FRAME_MS)
 
-    def _on_frame(self, frame):
-        if self._player is None or not frame.isValid():
+    def _show_latest_frame(self):
+        """Shows the newest frame and skips any that came before it.
+
+        Do not use videoFrameChanged for this: it queues every frame, and when a 4K stream
+        outruns the conversion here the queue freezes the window and fills the memory.
+        """
+        if self._sink is None:
             return
+        started = time.monotonic()
+        self._show_frame(self._sink.videoFrame())
+        spent = int((time.monotonic() - started) * 1000)
+        # A pause at least as long as the work keeps the window responsive on a slow PC.
+        self._next_frame.start(max(self.FRAME_MS - spent, spent, 1))
+
+    def _show_frame(self, frame):
+        if not frame.isValid() or frame.startTime() == self._last_frame:
+            return
+        self._last_frame = frame.startTime()
         image = frame.toImage()
         if image.isNull():
             return
@@ -386,6 +405,7 @@ class LiveViewWindow(QWidget):
 
     def _stop_player(self):
         self._timeout.stop()
+        self._next_frame.stop()
         player, self._player = self._player, None
         sink, self._sink = self._sink, None
         if player is not None:

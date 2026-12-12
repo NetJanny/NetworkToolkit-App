@@ -1,7 +1,7 @@
 """Small widgets shared by several tabs and tools."""
 
 from PyQt6.QtCore import QEvent, Qt, pyqtSignal
-from PyQt6.QtGui import QStandardItem, QStandardItemModel
+from PyQt6.QtGui import QCursor, QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -12,11 +12,44 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
+from ui import icons, theme
+
 ROLE = Qt.ItemDataRole
+
+
+class HelpIcon(QToolButton):
+    """A "?" that explains a tool when pointed at, or straight away when clicked."""
+
+    def __init__(self, text, parent=None):
+        super().__init__(parent)
+        self.setToolTip(text)
+        self.setAccessibleName("Help")
+        self.setCursor(Qt.CursorShape.WhatsThisCursor)
+        self.setFixedSize(22, 22)
+        self.setToolTipDuration(60_000)  # long enough to read
+        self.clicked.connect(lambda: QToolTip.showText(QCursor.pos(), self.toolTip(), self, self.rect(), 60_000))
+        self._draw()
+
+    def _draw(self):
+        self.setIcon(icons.icon("unknown", theme.colors()["muted"]))
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            self._draw()
+
+
+def add_card_help(card, text):
+    """Puts a HelpIcon just after the title of a card (QGroupBox)."""
+    card.ensurePolished()  # the title's font comes from the style sheet
+    icon = HelpIcon(text, card)
+    icon.move(14 + card.fontMetrics().horizontalAdvance(card.title()) + 6, 9)
 
 
 class NoWheelComboBox(QComboBox):

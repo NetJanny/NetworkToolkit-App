@@ -11,7 +11,7 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   Finds cameras on the wrong subnet too.
   Dahua cameras can also be set up from here: first password, IP address (single or batch), password change,
   time / NTP, restart, snapshot, live view and RTSP link. Tick several and use **Actions** to change them together.
-  Click a Dahua camera's status for a picture that refreshes every few seconds.
+  Click a Dahua camera's status for a picture that refreshes every 1.5 seconds.
   **Default password** is tried first, once per camera. Passwords and pictures are forgotten when the app closes.
 - **UniFi**: finds UniFi access points and other Ubiquiti devices, and registers new ones with your controller.
   Tick several and press **Adopt** to do them together. Can also check a device's controller connection and restart it.
@@ -22,6 +22,8 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   - CIDR / subnet converter
   - Web links
 - **IP Settings**: change the IP settings of a network adapter, with saved presets.
+
+Point at a **?** icon to see what a tab or tool does.
 
 ### Online column
 

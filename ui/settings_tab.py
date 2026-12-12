@@ -19,7 +19,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ui import help_text
 from ui.updates_card import UpdatesCard
+from ui.widgets import add_card_help
 
 
 class SettingsTabMixin:
@@ -27,8 +29,10 @@ class SettingsTabMixin:
         def wheelEvent(self, event):
             event.ignore()
 
-    def _make_settings_section_card(self, title, min_height=0):
+    def _make_settings_section_card(self, title, min_height=0, help_html=""):
         card = QGroupBox(title)
+        if help_html:
+            add_card_help(card, help_html)
         if min_height > 0:
             card.setMinimumHeight(min_height)
         card_layout = QVBoxLayout(card)
@@ -82,7 +86,7 @@ class SettingsTabMixin:
         appearance_form.addRow("", self.system_accent_checkbox)
         sections_layout.addWidget(appearance_card)
 
-        performance_card, performance_form = self._make_settings_section_card("Performance", min_height=180)
+        performance_card, performance_form = self._make_settings_section_card("Performance", 180, help_text.PERFORMANCE)
 
         thread_section = QVBoxLayout()
         thread_header = QHBoxLayout()
@@ -131,7 +135,7 @@ class SettingsTabMixin:
         performance_form.addRow(chunk_section)
         sections_layout.addWidget(performance_card)
 
-        scanning_card, scanning_form = self._make_settings_section_card("Scanning Settings", min_height=165)
+        scanning_card, scanning_form = self._make_settings_section_card("Scanning Settings", 165, help_text.SCANNING)
 
         self.ports_edit = QLineEdit()
         self.ports_edit.setText(self.ports_list)
@@ -154,7 +158,9 @@ class SettingsTabMixin:
         scanning_form.addRow("Port Scan:", self.auto_port_scan_checkbox)
         sections_layout.addWidget(scanning_card)
 
-        maintenance_card, maintenance_form = self._make_settings_section_card("Cache And Maintenance", min_height=120)
+        maintenance_card, maintenance_form = self._make_settings_section_card(
+            "Cache And Maintenance", 120, help_text.MAINTENANCE
+        )
 
         self.clear_cache_button = QPushButton("Clear App ARP Scan Hostname/MAC Cache")
         self.clear_cache_button.clicked.connect(self.clear_hostname_cache)

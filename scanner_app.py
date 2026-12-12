@@ -5,6 +5,7 @@ from PyQt6.QtCore import QSettings
 from PyQt6.QtGui import QFont, QIcon
 from PyQt6.QtWidgets import (
     QApplication,
+    QHBoxLayout,
     QMainWindow,
     QProgressBar,
     QPushButton,
@@ -19,7 +20,8 @@ from ui.network_tools_tab import NetworkToolsTabMixin
 from ui.settings_tab import SettingsTabMixin
 from ui.unifi_tab import UnifiTabMixin
 from scanner_workers import stop_all_threads
-from ui import theme
+from ui import help_text, theme
+from ui.widgets import HelpIcon
 
 from app_paths import (
     APP_NAME,
@@ -211,6 +213,22 @@ class NetworkScannerApp(
         self.tabs.addTab(self.network_tools_tab, "Network Tools")
         self.tabs.addTab(self.ip_tab, "IP Settings")
         self.tabs.addTab(self.settings_tab, "Settings")
+        self._tab_help = {
+            self.net_scan_tab: help_text.NET_SCAN,
+            self.cctv_tab: help_text.CCTV,
+            self.unifi_tab: help_text.UNIFI,
+            self.network_tools_tab: help_text.NETWORK_TOOLS,
+            self.ip_tab: help_text.IP_SETTINGS,
+            self.settings_tab: help_text.SETTINGS,
+        }
+        # One icon at the top right that always explains the tab being shown.
+        self.tab_help_icon = HelpIcon("")
+        corner = QWidget()
+        corner_layout = QHBoxLayout(corner)
+        corner_layout.setContentsMargins(0, 4, 14, 4)
+        corner_layout.addWidget(self.tab_help_icon)
+        self.tabs.setCornerWidget(corner)
+        self._update_tab_help()
         self.tabs.currentChanged.connect(self._on_tab_changed)
 
         self._build_ip_tab()
@@ -237,6 +255,9 @@ class NetworkScannerApp(
         self.update_notice.setVisible(False)
         self.update_notice.clicked.connect(self._open_updates)
         self.status_bar.addPermanentWidget(self.update_notice)
+
+    def _update_tab_help(self):
+        self.tab_help_icon.setToolTip(self._tab_help[self.tabs.currentWidget()])
 
     def _make_tab_inner_box(self, parent_layout):
         inner_box = QWidget()
