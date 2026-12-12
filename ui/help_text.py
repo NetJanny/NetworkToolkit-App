@@ -64,6 +64,11 @@ every hop after it loses too.</p>""",
 <p>Looks up a name on each of this PC's DNS servers, or the name that belongs to an IP address.</p>
 <p><b>Compare with public servers</b> also asks Cloudflare, Google and Quad9. Local names and addresses are never sent
 to them.</p>""",
+    "wifi": """<b>Wi-Fi Info</b>
+<p>Shows this PC's Wi-Fi signal, channel and speed, updated every two seconds. Walk around with it to find weak
+spots: below about -67 dBm, calls and video start to suffer.</p>
+<p>The list shows the other access points in range. Many on the same channel slow each other down.</p>
+<p>Windows 11 only allows this with location access turned on.</p>""",
     "speed": """<b>Internet Speed Test</b>
 <p>Measures this connection's download speed, upload speed and ping.</p>
 <p>Past results are kept by external IP address, so each site has its own history.</p>""",

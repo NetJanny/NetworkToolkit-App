@@ -30,6 +30,7 @@ from ui.dns_tool import DnsTool
 from ui.speedtest_tool import SpeedtestTool
 from ui.trace_tool import TraceTool
 from ui.web_links_tool import WebLinksTool
+from ui.wifi_tool import WifiTool
 from ui.widgets import NoWheelComboBox, RecentCombo, ResultTable, TargetPicker, add_card_help
 
 
@@ -199,6 +200,10 @@ class NetworkToolsTabMixin:
         self.speedtest_tool = SpeedtestTool(self.mono_font, self._set_tools_message)
         speed_layout.addWidget(self.speedtest_tool)
 
+        # ---- Wi-Fi ----
+        self.wifi_tool = WifiTool(self.mono_font, self._set_tools_message)
+        make_tool_box("wifi", "Wi-Fi Info").addWidget(self.wifi_tool)
+
         # ---- CIDR ----
         cidr_layout = make_tool_box("cidr", "CIDR / Subnet Converter")
         cidr_row = QHBoxLayout()
@@ -342,11 +347,11 @@ class NetworkToolsTabMixin:
     # Columns available -> rows of (card, columns it spans). The speed test is wide.
     TOOLS_LAYOUTS = {
         1: [[("check", 1)], [("lldp", 1)], [("dhcp", 1)], [("ping", 1)], [("trace", 1)], [("dns", 1)],
-            [("speed", 1)], [("cidr", 1)], [("links", 1)]],
-        2: [[("check", 1), ("lldp", 1)], [("dhcp", 1), ("dns", 1)], [("ping", 1), ("trace", 1)], [("speed", 2)],
-            [("cidr", 1), ("links", 1)]],
+            [("wifi", 1)], [("speed", 1)], [("cidr", 1)], [("links", 1)]],
+        2: [[("check", 1), ("lldp", 1)], [("dhcp", 1), ("dns", 1)], [("ping", 1), ("trace", 1)], [("wifi", 2)],
+            [("speed", 2)], [("cidr", 1), ("links", 1)]],
         3: [[("check", 1), ("lldp", 1), ("dhcp", 1)], [("ping", 1), ("trace", 1), ("dns", 1)],
-            [("speed", 3)], [("cidr", 1), ("links", 2)]],
+            [("wifi", 2), ("cidr", 1)], [("speed", 2), ("links", 1)]],
     }
 
     def _update_network_tools_layouts(self):

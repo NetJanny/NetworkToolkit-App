@@ -271,6 +271,7 @@ class ResultTable(QWidget):
 
         A third item names the theme colour for the name."""
         self._rows = rows
+        scrolled = self.table.verticalScrollBar().value()
         self.table.clearSpans()
         self.table.setRowCount(0)
         for name, value, *color in rows:
@@ -290,6 +291,7 @@ class ResultTable(QWidget):
             value_item.setFont(self._mono_font)
             value_item.setToolTip(f"{value}\n\nClick to copy")
             self.table.setItem(row, 1, value_item)
+        self.table.verticalScrollBar().setValue(scrolled)  # live results are refilled while being read
         self.copy_button.setEnabled(bool(rows))
 
     def _copy_row(self, row, _column):
