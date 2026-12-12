@@ -4,6 +4,8 @@ import ipaddress
 import re
 from dataclasses import dataclass, field
 
+import npcap
+
 DAHUA = "Dahua"
 HIKVISION = "Hikvision"
 UNIVIEW = "Uniview"
@@ -251,18 +253,14 @@ class DeviceRegistry:
     def mark_shared(self, answers):
         """Fill in `shared_with`. `answers`: {ip: MACs that answered ARP for it}.
         Returns the records that changed."""
-        # A router doing "proxy ARP" answers for many addresses: that isn't a clash.
-        counts = {}
-        for macs in answers.values():
-            for mac in macs:
-                counts[mac] = counts.get(mac, 0) + 1
+        answers = npcap.direct_answers(answers)
         changed = []
         for device in self._devices:
             if not device.ip:
                 continue
             others = {known.mac or "unknown MAC" for known in self._devices
                       if known is not device and known.ip == device.ip}
-            answered = {mac for mac in answers.get(device.ip, ()) if counts[mac] == 1}
+            answered = answers.get(device.ip, set())
             if len(answered) > 1:
                 others |= answered - {device.mac}
             if sorted(others) != device.shared_with:

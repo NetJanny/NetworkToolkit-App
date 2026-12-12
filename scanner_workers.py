@@ -100,6 +100,7 @@ def host_count(network):
 
 class ArpScanWorker(QtCore.QThread):
     device_found = pyqtSignal(dict)
+    shared_found = pyqtSignal(dict)  # {ip: MACs} where more than one device uses the address
     scan_finished = pyqtSignal()
     status_update = pyqtSignal(str)
     progress_update = pyqtSignal(int)
@@ -133,12 +134,48 @@ class ArpScanWorker(QtCore.QThread):
                 except Exception as exc:
                     self.status_update.emit(f"ARP scan warning on {network}: {exc}")
                 scanned_count += host_count(network)
+            if not self._stop_requested and self._emitted_ips:
+                self.status_update.emit("Checking for devices that share an address...")
+                shared = self.find_shared()
+                if shared:
+                    self.shared_found.emit(shared)
             if not self._stop_requested:
                 self.status_update.emit("ARP scan finished.")
         except Exception as exc:
             self.status_update.emit(f"ARP scan failed: {exc}")
         finally:
             self.scan_finished.emit()
+
+    def find_shared(self):
+        """{ip: sorted MACs} of the addresses found that more than one device answers for.
+        Needs Npcap, and only works on this PC's own networks."""
+        shared = {}
+        try:
+            available = [adapter for adapter in npcap.adapters() if adapter.connected]
+            own = {adapter.mac.hex(":").upper() for adapter in available if adapter.mac}
+            own_ips = {str(address.ip): adapter.mac.hex(":").upper()
+                       for adapter in available for address in adapter.addresses}
+            waiting = set(self._emitted_ips)
+            chosen = [npcap.find_adapter(self.iface, available)] if self.iface else available
+            for adapter in chosen:
+                for address in adapter.addresses:
+                    ips = {ip for ip in waiting if ipaddress.IPv4Address(ip) in address.network}
+                    if not ips or not adapter.mac or self._stop_requested:
+                        continue
+                    waiting -= ips
+                    answers = npcap.arp_answers(
+                        adapter, str(address.ip), ips, stopped=lambda: self._stop_requested
+                    )
+                    # This PC's own adapters don't clash with each other.
+                    answers = {ip: macs - own for ip, macs in answers.items()}
+                    for ip, macs in npcap.direct_answers(answers).items():
+                        if ip in own_ips and macs:
+                            macs = macs | {own_ips[ip]}
+                        if len(macs) > 1:
+                            shared[ip] = sorted(macs)
+        except Exception:  # no Npcap, or an adapter it can't use: the scan itself still counts
+            pass
+        return shared
 
     # Raw ARP requests are cheap: send this many, then listen for RAW_ARP_TIMEOUT. The gap
     # between two keeps switches from treating the burst as a broadcast storm.
@@ -461,7 +498,9 @@ class HostnameWorker(QtCore.QThread):
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
         try:
             futures = {
-                executor.submit(self.get_hostname, device["ip"], device.get("mac", "")): idx
+                executor.submit(
+                    self.get_hostname, device["ip"], device.get("mac", ""), bool(device.get("shared_with"))
+                ): idx
                 for idx, device in enumerate(self.devices)
             }
             for future in concurrent.futures.as_completed(futures):
@@ -518,17 +557,21 @@ class HostnameWorker(QtCore.QThread):
             return "Unknown"
         return "Unknown"
 
-    def get_hostname(self, ip, mac):
+    def get_hostname(self, ip, mac, shared=False):
+        """shared: another device uses this address too, so only the MAC says which one this is."""
         if self._stop_requested:
             return "Unknown"
         mac_key = self._normalize_mac(mac) if is_real_mac(mac) else ""
 
         # Read-only cache lookup: MAC first (stable across DHCP changes), then IP.
-        for key in (mac_key, ip):
+        for key in (mac_key,) if shared else (mac_key, ip):
             if key and key in self.hostname_cache:
                 cached = self._normalize_hostname(self._cache_hostname(self.hostname_cache[key]), ip)
                 if cached != "Unknown":
                     return cached
+
+        if shared:
+            return "Unknown"
 
         # Fast first pass for LAN names on Windows.
         hostname = self._hostname_from_ping(ip)

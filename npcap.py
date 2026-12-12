@@ -53,6 +53,7 @@ class Adapter:
     index: int = 0
     mac: bytes = b""
     addresses: list = field(default_factory=list)  # of ipaddress.IPv4Interface
+    connected: bool = True  # an unplugged adapter can still hold an address
 
     def source_ip(self, network=None):
         """This adapter's address to send from: the one inside `network` if it has one."""
@@ -92,6 +93,7 @@ _AdapterAddresses._fields_ = [
     ("first_anycast", ctypes.c_void_p), ("first_multicast", ctypes.c_void_p), ("first_dns_server", ctypes.c_void_p),
     ("dns_suffix", ctypes.c_wchar_p), ("description", ctypes.c_wchar_p), ("friendly_name", ctypes.c_wchar_p),
     ("physical_address", ctypes.c_uint8 * 8), ("physical_address_length", wintypes.DWORD),
+    ("flags", wintypes.DWORD), ("mtu", wintypes.DWORD), ("type", wintypes.DWORD), ("oper_status", ctypes.c_int),
 ]
 
 
@@ -121,6 +123,7 @@ def adapters():
         adapter = Adapter(
             guid=item.adapter_name.decode("ascii", "replace").upper(), name=item.friendly_name or "", index=item.index,
             mac=bytes(item.physical_address[:6]) if item.physical_address_length == 6 else b"",
+            connected=item.oper_status == 1,  # IfOperStatusUp
         )
         unicast = item.first_unicast
         while unicast:
@@ -181,6 +184,35 @@ def parse_arp(frame):
     if len(body) < 30 or body[:8] != b"\x08\x06\x00\x01\x08\x00\x06\x04":
         return None
     return struct.unpack("!H", body[8:10])[0], socket.inet_ntoa(body[16:20]), body[10:16].hex(":").upper()
+
+
+def arp_answers(adapter, source_ip, ips, seconds=1.0, stopped=lambda: False):
+    """{ip: MACs} of everything on the local network answering for these addresses. A normal
+    scan (and Windows' own ARP table) keeps only one answer per address."""
+    ips, answers = set(ips), {}
+    with Capture(adapter, ARP_FILTER) as capture:
+        for _ in range(2):  # twice, as Wi-Fi often loses broadcasts
+            for ip in sorted(ips):
+                if stopped():
+                    return answers
+                capture.send(build_arp_request(adapter.mac, source_ip, ip))
+                time.sleep(0.001)
+            for frame in capture.frames(seconds / 2):
+                # Requests count too: they show who uses the address just as well.
+                sighting = parse_arp(frame) if frame else None
+                if sighting and sighting[1] in ips and sighting[2] != "00:00:00:00:00:00":
+                    answers.setdefault(sighting[1], set()).add(sighting[2])
+    return answers
+
+
+def direct_answers(answers):
+    """The same without a router doing "proxy ARP": it answers for many addresses, which
+    isn't a clash."""
+    counts = {}
+    for macs in answers.values():
+        for mac in macs:
+            counts[mac] = counts.get(mac, 0) + 1
+    return {ip: {mac for mac in macs if counts[mac] == 1} for ip, macs in answers.items()}
 
 
 # -------------------------------------------------------------------- capture

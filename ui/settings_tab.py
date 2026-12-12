@@ -294,6 +294,9 @@ class SettingsTabMixin:
             item = self.device_table.item(row, 7)
             if item is not None:
                 self._set_online_indicator(row, item.data(Qt.ItemDataRole.UserRole) or "unknown")
+        self._paint_shared_addresses()
+        if self.scan_notice.isVisibleTo(self.net_scan_tab):
+            self._warn_about_shared_addresses()
         self.device_table.horizontalHeader().viewport().update()
         self.status_bar.showMessage("Theme applied.", 3000)
 

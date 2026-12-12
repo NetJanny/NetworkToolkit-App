@@ -43,6 +43,9 @@ class _MacScanner(ArpScanWorker):
         self._local_network = local_network
         self._results = results
 
+    def find_shared(self):
+        return {}  # CctvDiscoveryWorker does this itself, for the cameras only
+
     def needs_backup_ping(self, network):
         # A camera on this subnet can't be reached without answering ARP, so pinging
         # the silent addresses only costs time. Other subnets never answer ARP.
@@ -306,8 +309,7 @@ class CctvDiscoveryWorker(QtCore.QThread):
                 ))
 
     def _all_arp_answers(self):
-        """{ip: MACs} of everything answering for the addresses of the devices found. The
-        normal scan (and Windows' own ARP table) keeps only one answer per address."""
+        """{ip: MACs} of everything answering for the addresses of the devices found."""
         ips = {
             d.ip for d in self._registry.devices
             if d.ip and self._local_network and ipaddress.IPv4Address(d.ip) in self._local_network
@@ -320,18 +322,11 @@ class CctvDiscoveryWorker(QtCore.QThread):
                 a for a in npcap.adapters() if a.mac and self._local_ip in (str(address.ip) for address in a.addresses)
             )
             own_mac = normalize_mac(adapter.mac.hex(":"))
-            with npcap.Capture(adapter, npcap.ARP_FILTER) as capture:
-                for _ in range(2):  # twice, as Wi-Fi often loses broadcasts
-                    for ip in sorted(ips):
-                        capture.send(npcap.build_arp_request(adapter.mac, self._local_ip, ip))
-                    for frame in capture.frames(self.ARP_SECONDS / 2):
-                        # Requests count too: they show who uses the address just as well.
-                        sighting = npcap.parse_arp(frame) if frame else None
-                        if sighting is None or sighting[1] not in ips:
-                            continue
-                        mac = normalize_mac(sighting[2])
-                        if mac and mac != own_mac:
-                            answers.setdefault(sighting[1], set()).add(mac)
+            found = npcap.arp_answers(adapter, self._local_ip, ips, self.ARP_SECONDS)
+            for ip, macs in found.items():
+                macs = {normalize_mac(mac) for mac in macs} - {own_mac, ""}
+                if macs:
+                    answers[ip] = macs
         except StopIteration:
             self.status_update.emit("Could not check for shared addresses: this adapter isn't available to Npcap.")
         except Exception as exc:  # no Npcap, or an adapter it can't use: the search itself still counts

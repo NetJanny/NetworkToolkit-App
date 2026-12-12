@@ -28,7 +28,9 @@ from PyQt6.QtWidgets import (
 )
 
 from ui import icons, theme
-from scanner_workers import ArpScanWorker, HostnameWorker, PingWorker, PortScanWorker, host_count, is_real_mac, retain_thread
+from scanner_workers import (
+    ArpScanWorker, HostnameWorker, PingWorker, PortScanWorker, TaskWorker, host_count, is_real_mac, retain_thread,
+)
 
 # Scans larger than this ask for confirmation (a /20 is 4094 hosts).
 LARGE_SCAN_HOST_THRESHOLD = 4096
@@ -99,6 +101,13 @@ ONLINE_STATES = {
     "offline": ("●", "error", "Offline: seen in an earlier scan, no response in the latest one"),
     "unknown": ("–", "muted", "Not checked yet"),
 }
+
+
+# Where the telling part of a company name ends.
+_COMPANY_WORDS_RE = re.compile(
+    r"[\s,]+(?:\(|(?:co|inc|ltd|llc|gmbh|bv|ag|corp|corporation|corporate|company|technology|technologies|systems|"
+    r"electronics|lighting|limited|international)\b)", re.IGNORECASE,
+)
 
 
 class IPTableWidgetItem(QTableWidgetItem):
@@ -373,6 +382,10 @@ class NetScanTabMixin:
         self.device_table.customContextMenuRequested.connect(self._show_device_context_menu)
         self.device_table.itemChanged.connect(self.on_device_table_item_changed)
         header.sectionMoved.connect(self.on_table_section_moved)
+        self.scan_notice = QLabel("")
+        self.scan_notice.setWordWrap(True)
+        self.scan_notice.setVisible(False)
+        layout.addWidget(self.scan_notice)
         layout.addWidget(self.device_table)
 
     def on_table_cell_clicked(self, row, column):
@@ -719,7 +732,9 @@ class NetScanTabMixin:
         if self.progress_bar.isVisible():
             return
         self._arp_cancel_requested = False
-        self._scan_seen_ips = set()
+        self._scan_seen = set()  # (ip, mac)
+        self._shared_ips = {}
+        self.scan_notice.setVisible(False)
         if not self.persistent_checkbox.isChecked():
             self.device_table.setRowCount(0)
             self.devices = []
@@ -775,6 +790,11 @@ class NetScanTabMixin:
                 pass
             old_hostname_worker.request_stop()
             self.hostname_worker = None
+        old_names_worker = getattr(self, "names_worker", None)
+        if old_names_worker is not None:
+            old_names_worker.item.disconnect()
+            old_names_worker.request_stop()
+            self.names_worker = None
 
         # Re-sorting the table after every inserted row is O(n^2); sort once at the end.
         self._sorting_before_scan = self.device_table.isSortingEnabled()
@@ -788,6 +808,7 @@ class NetScanTabMixin:
         self.arp_worker = ArpScanWorker(networks, self.chunk_size, iface=selected_iface, iface_label=selected_iface_label)
         self.progress_bar.setRange(0, self.arp_worker.total_ips)
         self.arp_worker.device_found.connect(self.add_device)
+        self.arp_worker.shared_found.connect(self._on_shared_found)
         self.arp_worker.scan_finished.connect(self.finish_arp_scan)
         self.arp_worker.status_update.connect(self.status_bar.showMessage)
         self.arp_worker.progress_update.connect(self.progress_bar.setValue)
@@ -819,12 +840,97 @@ class NetScanTabMixin:
         else:
             self.cancel_scan_button.setEnabled(False)
 
-    def _find_row_by_ip(self, ip):
+    def _find_row_for(self, ip, mac):
+        """Row of this device from an earlier scan, or -1. A row with another MAC is reused
+        (the address has a new owner) unless that device answered this scan as well."""
+        reusable = -1
         for row in range(self.device_table.rowCount()):
             item = self.device_table.item(row, 3)
-            if item and item.text().strip() == ip:
+            if item is None or item.text().strip() != ip:
+                continue
+            known = self.device_table.item(row, 4).text()
+            if known == mac:
                 return row
-        return -1
+            if reusable < 0 and (ip, known) not in self._scan_seen:
+                reusable = row
+        return reusable
+
+    def _on_shared_found(self, shared):
+        """Several devices use one address: give each its own row and mark them."""
+        self._shared_ips = shared
+        for ip, macs in shared.items():
+            for mac in macs:
+                if (ip, mac) not in self._scan_seen:
+                    self.add_device({"ip": ip, "mac": mac, "ports": []})
+        for device in self.devices:
+            macs = shared.get(device["ip"], [])
+            device["shared_with"] = [mac for mac in macs if mac != device["mac"]] if device["mac"] in macs else []
+        self._paint_shared_addresses()
+
+    def _paint_shared_addresses(self):
+        for row in range(self.device_table.rowCount()):
+            index = self._get_row_device_index(row)
+            others = self.devices[index].get("shared_with") if index is not None else None
+            item = self.device_table.item(row, 3)
+            if others:
+                item.setForeground(QColor(theme.colors()["warning"]))
+                item.setToolTip(f"Also using {item.text()}: {', '.join(others)}.\nPing and open ports can come from "
+                                "either device. Give one of them a different address.")
+            else:
+                item.setData(Qt.ItemDataRole.ForegroundRole, None)
+                item.setToolTip("")
+
+    def _vendor_text(self, device):
+        """Maker of the network adapter, and the device's own model if it told us."""
+        vendor = self.oui_dict.get(device["mac"].upper().replace(":", "")[:6], "Unknown")
+        model = str(self._cache_record_for_device(device["ip"], device["mac"]).get("model", ""))
+        if not model:
+            return vendor
+        # "Zhejiang Dahua Technology Co., Ltd." would leave no room for the model.
+        short = _COMPANY_WORDS_RE.split(vendor, maxsplit=1)[0].strip(" ,") or vendor
+        if vendor == "Unknown" or model.lower().startswith(short.lower()):
+            return model
+        return f"{short} · {model}"
+
+    def _start_names_lookup(self):
+        """After the normal lookup: ask devices without a name or model themselves."""
+        missing = {}
+        for index, device in enumerate(self.devices):
+            row = self._row_for_device_index(index)
+            if row is None or not device.get("seen") or device.get("shared_with"):
+                continue
+            record = self._cache_record_for_device(device["ip"], device["mac"])
+            if self.device_table.item(row, 2).text() in ("", "---") or not record.get("model"):
+                missing[device["ip"]] = index
+        if not missing:
+            return
+
+        def job(worker):
+            from device_names import find_names
+
+            for ip, (name, model) in find_names(list(missing), worker.stopped).items():
+                worker.item.emit((missing[ip], name, model))
+
+        self.names_worker = TaskWorker(job)
+        self.names_worker.item.connect(self._on_device_name)
+        self.names_worker.done.connect(lambda _error: self.save_hostname_cache())
+        retain_thread(self.names_worker).start()
+
+    def _on_device_name(self, item):
+        index, name, model = item
+        row = self._row_for_device_index(index)
+        if row is None:
+            return
+        if name and self.device_table.item(row, 2).text() in ("", "---"):
+            self.update_hostname(index, name)
+            row = self._row_for_device_index(index)
+        if model:
+            self._update_hostname_cache_from_row(row)  # makes sure there is a record
+            device = self.devices[index]
+            self._cache_record_for_device(device["ip"], device["mac"])["model"] = model
+            vendor_item = self.device_table.item(row, 5)
+            vendor_item.setText(self._vendor_text(device))
+            vendor_item.setToolTip(vendor_item.text())
 
     def _normalize_mac(self, mac):
         return (mac or "").strip().upper().replace("-", ":")
@@ -904,6 +1010,7 @@ class NetScanTabMixin:
                 elif not header_text and col == 1:
                     header_text = "Actions"
                 headers.append(header_text)
+            headers += ["Model", "IP shared with"]
 
             with open(file_path, "w", newline="", encoding="utf-8") as f:
                 import csv
@@ -926,6 +1033,9 @@ class NetScanTabMixin:
                             row_data.append(item.toolTip())
                             continue
                         row_data.append(item.text() if item else "")
+                    device = self.devices[self._get_row_device_index(row)]
+                    row_data.append(self._cache_record_for_device(device["ip"], device["mac"]).get("model", ""))
+                    row_data.append(", ".join(device.get("shared_with", [])))
                     writer.writerow(row_data)
             self._set_net_scan_message(f"Exported table data to {file_path}", 4000)
         except Exception as exc:
@@ -954,20 +1064,28 @@ class NetScanTabMixin:
 
     def add_device(self, device):
         device["seen"] = True  # answered the latest scan
-        self._scan_seen_ips.add(device["ip"])
+        self._scan_seen.add((device["ip"], device["mac"]))
         if self.persistent_checkbox.isChecked():
-            existing_row = self._find_row_by_ip(device["ip"])
+            existing_row = self._find_row_for(device["ip"], device["mac"])
             if existing_row >= 0:
                 device_index = self._get_row_device_index(existing_row)
                 if device_index is not None:
                     self.devices[device_index] = device
                 mac_item = self.device_table.item(existing_row, 4)
                 if mac_item:
+                    if is_real_mac(mac_item.text()) and is_real_mac(device["mac"]) and mac_item.text() != device["mac"]:
+                        # Another device has this address now: the old name and note aren't its own.
+                        self.device_table.blockSignals(True)
+                        self.device_table.item(existing_row, 2).setText("")
+                        self.device_table.item(existing_row, 9).setText("")
+                        self.device_table.blockSignals(False)
                     mac_item.setText(device["mac"])
-                oui = device["mac"].upper().replace(":", "")[:6]
+                self.device_table.item(existing_row, 3).setData(Qt.ItemDataRole.ForegroundRole, None)
+                self.device_table.item(existing_row, 3).setToolTip("")
                 vendor_item = self.device_table.item(existing_row, 5)
                 if vendor_item:
-                    vendor_item.setText(self.oui_dict.get(oui, "Unknown"))
+                    vendor_item.setText(self._vendor_text(device))
+                    vendor_item.setToolTip(vendor_item.text())
                 ping_item = self.device_table.item(existing_row, 6)
                 if ping_item:
                     ping_item.setText("")
@@ -985,7 +1103,9 @@ class NetScanTabMixin:
 
         sorting_enabled = self.device_table.isSortingEnabled()
         self.device_table.setSortingEnabled(False)
-        row = self.device_table.rowCount()
+        # Right under the other device, if two share an address.
+        row = next((row + 1 for row in range(self.device_table.rowCount())
+                    if self.device_table.item(row, 3).text() == device["ip"]), self.device_table.rowCount())
         self.device_table.insertRow(row)
 
         checkbox_container = QWidget()
@@ -1016,9 +1136,8 @@ class NetScanTabMixin:
         mac_item.setFlags(mac_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         self.device_table.setItem(row, 4, mac_item)
 
-        oui = device["mac"].upper().replace(":", "")[:6]
-        vendor = self.oui_dict.get(oui, "Unknown")
-        vendor_item = QTableWidgetItem(vendor)
+        vendor_item = QTableWidgetItem(self._vendor_text(device))
+        vendor_item.setToolTip(vendor_item.text())
         vendor_item.setFlags(vendor_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         self.device_table.setItem(row, 5, vendor_item)
 
@@ -1048,6 +1167,8 @@ class NetScanTabMixin:
             self.status_bar.showMessage("ARP scan cancelled.", 5000)
         else:
             self.status_bar.showMessage("ARP scan complete. Select devices for port scan or ping.", 5000)
+            if self._shared_ips:
+                self._warn_about_shared_addresses()
         self.arp_scan_button.setEnabled(True)
         self.cancel_scan_button.setEnabled(False)
         if not self._arp_cancel_requested:
@@ -1060,6 +1181,10 @@ class NetScanTabMixin:
         self.hostname_worker.hostname_updated.connect(self.update_hostname)
         # Persist newly resolved names now rather than only on a clean exit.
         self.hostname_worker.finished.connect(self.save_hostname_cache)
+        if not self._arp_cancel_requested:
+            worker = self.hostname_worker
+            # Only if no newer scan has replaced this one in the meantime.
+            worker.finished.connect(lambda: self._start_names_lookup() if self.hostname_worker is worker else None)
         retain_thread(self.hostname_worker).start()
 
         if self.devices and not self._arp_cancel_requested:
@@ -1072,12 +1197,18 @@ class NetScanTabMixin:
 
         self._arp_cancel_requested = False
 
+    def _warn_about_shared_addresses(self):
+        addresses = ", ".join(sorted(self._shared_ips, key=ipaddress.IPv4Address))
+        self.scan_notice.setText(f"▲  IP conflict: more than one device is using {addresses}.")
+        self.scan_notice.setStyleSheet(f"color: {theme.colors()['warning']}; font-weight: 600;")
+        self.scan_notice.setVisible(True)
+
     def _mark_missing_devices(self, networks):
         """Persistent results: devices in the scanned range that didn't answer are offline."""
         scanned = [ipaddress.IPv4Network(network, strict=False) for network in networks]
         for row in range(self.device_table.rowCount()):
             ip = self.device_table.item(row, 3).text().strip()
-            if ip in self._scan_seen_ips or not any(ipaddress.IPv4Address(ip) in net for net in scanned):
+            if (ip, self.device_table.item(row, 4).text()) in self._scan_seen or not any(ipaddress.IPv4Address(ip) in net for net in scanned):
                 continue
             device_index = self._get_row_device_index(row)
             self.devices[device_index]["seen"] = False
@@ -1189,7 +1320,8 @@ class NetScanTabMixin:
             # A missing name is centred so it reads as "none", not as a short name.
             horizontal = Qt.AlignmentFlag.AlignHCenter if display == "---" else Qt.AlignmentFlag.AlignLeft
             hostname_item.setTextAlignment(horizontal | Qt.AlignmentFlag.AlignVCenter)
-        self._update_hostname_cache_from_row(row)
+        # The new name can have moved the row, if the table is sorted by name.
+        self._update_hostname_cache_from_row(self._row_for_device_index(index))
         self.refresh_cached_mac_list()
 
     def update_ping(self, index, ping_time):
