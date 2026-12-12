@@ -693,7 +693,8 @@ class CctvTabMixin:
         if dialog.exec():
             login = dialog.login()
             self._run_cctv_job(
-                "Changing IP Address", devices, network_job(*login, dialog.plan()), login=login, search_after=True
+                "Changing IP Address", devices, network_job(*login, dialog.plan(), dialog.allow_duplicates()),
+                login=login, search_after=True,
             )
 
     def _cctv_change_password(self, devices):

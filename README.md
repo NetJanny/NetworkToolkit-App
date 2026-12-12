@@ -86,7 +86,8 @@ Right-click a camera, or tick several and right-click one of them.
 
 - The first password and IP address are sent by multicast, so they work while the camera is on another subnet.
   The other actions need the camera to be on a network this PC can reach.
-- New addresses are checked first, and any already in use are skipped.
+- New addresses are checked first, and any already in use are skipped, unless you tick
+  **Allow addresses that are already in use**.
 - A refused password is never retried, and it stops the rest of the batch, so cameras don't lock you out.
 - Passwords are kept in memory until the app closes. They are never saved, exported or put in copied RTSP links.
 

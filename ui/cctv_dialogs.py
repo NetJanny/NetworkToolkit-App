@@ -231,6 +231,7 @@ class NetworkDialog(ActionDialog):
         self._network = ipaddress.IPv4Network(local_network, strict=False) if local_network else None
         self._plan = {}
         self._used = {}
+        self._candidate_ips = []
         self._checked = set()
         self._checking = False
         self._generation = 0
@@ -254,6 +255,12 @@ class NetworkDialog(ActionDialog):
         self.preview = _table(["Camera", "Now", "New", "Check"])
         self.preview.setMinimumHeight(min(60 + 30 * count, 280))
         self.layout_.addWidget(self.preview, 1)
+        self.duplicates_check = QCheckBox("Allow addresses that are already in use")
+        self.duplicates_check.setToolTip(
+            "Sets the address even if another device has it. Until one of them is changed, neither may be reachable."
+        )
+        self.duplicates_check.toggled.connect(self._duplicates_toggled)
+        self.layout_.addWidget(self.duplicates_check)
 
         self._timer = QTimer(self, singleShot=True, interval=500)
         self._timer.timeout.connect(self._check_addresses)
@@ -300,6 +307,7 @@ class NetworkDialog(ActionDialog):
         dhcp = self._dhcp()
         for edit in (self.ip_edit, self.mask_edit, self.gateway_edit):
             edit.setEnabled(not dhcp)
+        self.duplicates_check.setEnabled(not dhcp)
         self._generation += 1
         self._plan = {}
         self._checking = not dhcp and not self._address_problem()
@@ -338,17 +346,34 @@ class NetworkDialog(ActionDialog):
         self._checking = False
         # Windows only sees one of the devices on a shared address, so that looks free to it.
         used = {**used, **{d.ip: "shared" for d in self.devices if d.shared_with}}
-        self._used, self._checked = used, checked
-        free = iter(candidates)
+        self._used, self._checked, self._candidate_ips = used, checked, candidates
+        self._assign_addresses()
+
+    def allow_duplicates(self):
+        return self.duplicates_check.isChecked()
+
+    def _duplicates_toggled(self, _on):
+        # While a check is running, its result will take the tick into account.
+        if not self._dhcp() and not self._checking and not self._address_problem():
+            self._assign_addresses()
+
+    def _assign_addresses(self):
+        self._plan = {}
+        free = iter(self._candidate_ips)
         mask, gateway = self.mask_edit.text().strip(), self.gateway_edit.text().strip()
         for device in self.devices:
             # An address in use is only fine for the camera that already has it.
-            ip = next((ip for ip in free if used.get(ip, device.mac) == device.mac), None)
+            ip = next((ip for ip in free if self.allow_duplicates() or self._owner(ip, device) is None), None)
             if ip is None:
                 break
             self._plan[device.uid] = {"ip": ip, "mask": mask, "gateway": gateway, "dhcp": False}
         self._show_plan()
         self.refresh()
+
+    def _owner(self, ip, device):
+        """MAC address of another device using `ip` ("shared" if unknown), or None."""
+        owner = self._used.get(ip, device.mac)
+        return None if owner == device.mac else owner
 
     def _show_plan(self):
         self.preview.setRowCount(len(self.devices))
@@ -360,6 +385,10 @@ class NetworkDialog(ActionDialog):
                 address, check, color = "---", "No free address" if not self._address_problem() else "", "error"
             elif new["dhcp"]:
                 address, check, color = "From DHCP", "Address chosen by your router", "muted"
+            elif self._owner(new["ip"], device):
+                owner = self._owner(new["ip"], device)
+                address, color = new["ip"], "warning"
+                check = "In use by more than one device" if owner == "shared" else f"In use by {owner}"
             elif new["ip"] in self._checked:
                 address, check, color = new["ip"], "Already this camera's" if new["ip"] in self._used else "Free", "online"
             else:
@@ -380,7 +409,9 @@ class NetworkDialog(ActionDialog):
             return "Checking that the addresses are free…"
         if len(self._plan) < len(self.devices):
             if len(self.devices) == 1:
-                return "That address is already in use by another device."
+                if not self._candidate_ips:
+                    return "That address belongs to the gateway or to this PC."
+                return "That address is already in use by another device. Tick the box above to use it anyway."
             return "There aren't enough free addresses from that starting point."
         return self.login_problem()
 

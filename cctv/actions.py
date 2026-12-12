@@ -53,11 +53,11 @@ def initialise_job(password):
     return run
 
 
-def network_job(user, password, settings):
+def network_job(user, password, settings, allow_duplicates=False):
     """settings: {device uid: {"ip", "mask", "gateway", "dhcp"}}"""
     def run(device, local_ip):
         new = settings[device.uid]
-        if not new["dhcp"]:
+        if not new["dhcp"] and not allow_duplicates:
             # Checked again here: time has passed since the preview.
             owner = mac_using_ip(new["ip"], local_ip)
             if owner and owner != device.mac:
