@@ -655,11 +655,17 @@ class NetScanTabMixin:
         ports_action = menu.addAction(icons.icon("ports"), f"Scan open ports{count_label}")
         ports_action.setEnabled(not busy)
         ports_action.triggered.connect(lambda _=False: self.start_port_scan(targets))
+        menu.addAction(icons.icon("switch"), "Trace route").triggered.connect(lambda _=False: self._trace_route_to(ip))
         menu.addAction(icons.icon("monitor"), f"Add to monitor{count_label}").triggered.connect(
             lambda _=False: self.add_devices_to_monitor(targets)
         )
 
         menu.exec(self.device_table.viewport().mapToGlobal(pos))
+
+    def _trace_route_to(self, ip):
+        self.tabs.setCurrentWidget(self.network_tools_tab)
+        self.tools_scroll.ensureWidgetVisible(self.tools_cards["trace"])
+        self.trace_tool.trace_to(ip)
 
     def _copy_to_clipboard(self, value, label):
         QApplication.clipboard().setText(value)

@@ -55,6 +55,15 @@ switches don't send any, and it doesn't work over Wi-Fi.</p>""",
 <p>Checks whether a device answers, and how quickly.</p>
 <p><b>Run Ping Test</b> sends the number of pings in Count to every target. <b>Start Constant Ping</b> pings the first
 target until you press Stop.</p>""",
+    "trace": """<b>Trace Route</b>
+<p>Shows each router between this PC and a target, with its delay in milliseconds and its loss. Use it to see whether
+a fault is on site or with the internet provider.</p>
+<p>Loss at one hop in the middle is usually harmless, as many routers answer pings only now and then. It matters when
+every hop after it loses too.</p>""",
+    "dns": """<b>DNS Lookup</b>
+<p>Looks up a name on each of this PC's DNS servers, or the name that belongs to an IP address.</p>
+<p><b>Compare with public servers</b> also asks Cloudflare, Google and Quad9. Local names and addresses are never sent
+to them.</p>""",
     "speed": """<b>Internet Speed Test</b>
 <p>Measures this connection's download speed, upload speed and ping.</p>
 <p>Past results are kept by external IP address, so each site has its own history.</p>""",

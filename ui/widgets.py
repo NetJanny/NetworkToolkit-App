@@ -309,3 +309,95 @@ class ResultTable(QWidget):
     def copy_all(self):
         QApplication.clipboard().setText(self.as_text())
         self.copied.emit("Results copied.")
+
+
+class GridTable(QWidget):
+    """Results in several columns: click a cell to copy it, or copy everything as text."""
+
+    copied = pyqtSignal(str)
+
+    def __init__(self, mono_font, headers, message=""):
+        super().__init__()
+        self._mono_font = mono_font
+        self._message_color = None
+        self.headers = headers
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.message_label = QLabel(message)
+        self.message_label.setObjectName("mutedLabel")
+        self.message_label.setWordWrap(True)
+        self.copy_button = QPushButton("Copy All")
+        self.copy_button.setToolTip("Copy every result as plain text")
+        self.copy_button.setEnabled(False)
+        self.copy_button.clicked.connect(self.copy_all)
+        top = QHBoxLayout()
+        top.addWidget(self.message_label, 1)
+        top.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(top)
+
+        self.table = QTableWidget(0, len(headers))
+        self.table.setHorizontalHeaderLabels(headers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(26)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setMinimumSectionSize(30)
+        header.setStretchLastSection(True)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.table.setWordWrap(False)
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.cellClicked.connect(self._copy_cell)
+        layout.addWidget(self.table, 1)
+
+    def set_message(self, text, color=None):
+        self._message_color = color
+        self.message_label.setText(text)
+        self._paint_message()
+
+    def _paint_message(self):
+        color = self._message_color
+        self.message_label.setStyleSheet(f"color: {theme.colors()[color]}; font-weight: 600;" if color else "")
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange and getattr(self, "_message_color", None):
+            self._paint_message()
+
+    def set_rows(self, rows):
+        """rows: tuples of text. Cells are updated in place, so live results don't lose the scroll position."""
+        self.table.setRowCount(len(rows))
+        for row, values in enumerate(rows):
+            for column, value in enumerate(values):
+                item = self.table.item(row, column)
+                if item is None:
+                    item = QTableWidgetItem()
+                    item.setFont(self._mono_font)
+                    self.table.setItem(row, column, item)
+                if item.text() != value:
+                    item.setText(value)
+                    item.setToolTip(value)
+        self.copy_button.setEnabled(bool(rows))
+
+    def rows(self):
+        return [tuple(self.table.item(row, column).text() for column in range(len(self.headers)))
+                for row in range(self.table.rowCount())]
+
+    def _copy_cell(self, row, column):
+        text = self.table.item(row, column).text()
+        if text:
+            QApplication.clipboard().setText(text)
+            self.copied.emit(f"{self.headers[column]} copied: {text}")
+
+    def as_text(self):
+        rows = [tuple(self.headers), *self.rows()]
+        widths = [max(len(row[column]) for row in rows) for column in range(len(self.headers))]
+        return "\n".join("  ".join(text.ljust(width) for text, width in zip(row, widths)).rstrip() for row in rows)
+
+    def copy_all(self):
+        QApplication.clipboard().setText(self.as_text())
+        self.copied.emit("Results copied.")
