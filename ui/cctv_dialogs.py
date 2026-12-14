@@ -22,7 +22,8 @@ from PyQt6.QtWidgets import (
 )
 
 from cctv.actions import ADMIN, AddressCheckWorker, CctvActionWorker
-from cctv.dahua_setup import password_problem
+from cctv.brand_setup import password_problem
+from cctv.models import DAHUA, UNIVIEW
 from scanner_workers import retain_thread
 from ui import theme
 
@@ -107,7 +108,7 @@ class ActionDialog(QDialog):
         self.form.addRow("Password:", self.password_edit)
 
     def add_new_password(self, default=""):
-        self.new_edit = _password_edit("8 to 32 characters")
+        self.new_edit = _password_edit(f"{9 if any(d.brand == UNIVIEW for d in self.devices) else 8} to 32 characters")
         self.repeat_edit = _password_edit()
         self.new_edit.setText(default)
         self.repeat_edit.setText(default)
@@ -135,7 +136,7 @@ class ActionDialog(QDialog):
         new, repeat = self.new_edit.text(), self.repeat_edit.text()
         if not new:
             return "Choose a new password."
-        return password_problem(new) or ("" if new == repeat else "The two passwords don't match yet.")
+        return password_problem(new, self.devices) or ("" if new == repeat else "The two passwords don't match yet.")
 
     def problem(self):
         return ""
@@ -157,8 +158,9 @@ class InitialiseDialog(ActionDialog):
         self.add_note(
             f"Sets the first password for the '{ADMIN}' account. "
             + ("All of these cameras get the same password. " if count > 1 else "")
-            + "Write it down: a lost password can only be cleared with a factory reset.\n"
-            "Cloud access and online update checks are left off."
+            + "Write it down: a lost password can only be cleared with a factory reset."
+            + ("\nCloud access and online update checks are left off on Dahua cameras."
+               if any(d.brand == DAHUA for d in devices) else "")
         )
         self.add_new_password(default_password)
         if default_password:
@@ -193,6 +195,42 @@ class PasswordDialog(ActionDialog):
 
     def problem(self):
         return self.login_problem() or self.new_password_problem()
+
+
+class ResetDialog(ActionDialog):
+    def __init__(self, parent, devices, login):
+        count = len(devices)
+        super().__init__(parent, "Factory Reset", devices, f"Reset {count} Cameras" if count > 1 else "Reset Camera")
+        self.scope_combo = QComboBox()
+        self.scope_combo.addItem("Settings only: keep IP address and passwords", False)
+        self.scope_combo.addItem("Everything, as new", True)
+        self.scope_combo.currentIndexChanged.connect(self._scope_changed)
+        self.form.addRow("Reset:", self.scope_combo)
+        self.add_login(login)
+        self.scope_note = QLabel()
+        self.scope_note.setWordWrap(True)
+        self.layout_.addWidget(self.scope_note)
+        self.confirm_check = QCheckBox("I understand that this can't be undone")
+        self.confirm_check.toggled.connect(self.refresh)
+        self.layout_.addWidget(self.confirm_check)
+        self.finish_layout()
+        self._scope_changed()
+
+    def everything(self):
+        return bool(self.scope_combo.currentData())
+
+    def _scope_changed(self, *_args):
+        self.confirm_check.setChecked(False)  # agreed to the other choice, not this one
+        self.scope_note.setText(
+            "Erases every setting, including the IP address and all passwords. The camera goes back to its factory "
+            "address or DHCP, may leave this network, and must be set up again."
+            if self.everything() else
+            "Picture, recording, detection, time and other settings go back to factory values."
+        )
+        self.refresh()
+
+    def problem(self):
+        return self.login_problem() or ("" if self.confirm_check.isChecked() else "Tick the box to confirm.")
 
 
 class TimeDialog(ActionDialog):

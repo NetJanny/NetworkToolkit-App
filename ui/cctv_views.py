@@ -27,7 +27,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from cctv.dahua_setup import ADMIN, DahuaSession, live_url
+from cctv.brand_setup import ADMIN, live_url, open_session
 from cctv.errors import CameraError, LoginError
 from scanner_workers import retain_thread
 from ui import theme
@@ -56,7 +56,7 @@ class SnapshotPoller(QtCore.QThread):
     def run(self):
         while not self._stop.is_set():
             try:
-                jpeg = DahuaSession(self._device.ip, *self._login, self._device.http_port).snapshot()
+                jpeg = open_session(self._device, *self._login).snapshot()
                 if not self._stop.is_set():
                     self.picture.emit(jpeg)
             except LoginError as exc:

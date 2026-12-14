@@ -165,6 +165,9 @@ class FakeWeb(BaseHTTPRequestHandler):
         md5 = lambda text: hashlib.md5(text.encode()).hexdigest()
         expected = md5(":".join([md5(f"admin:r, 1:{self.camera.password}"), "n1", fields["nc"], fields["cnonce"],
                                  "auth", md5(f"GET:{self.path}")]))
+        if fields["response"] == expected and "magicBox" in self.path:
+            self.calls.append(self.path)
+            return self._reply(b"OK\r\n")
         if fields["response"] == expected:
             return self._reply(self.JPEG)
         return self._reply(b"", 401)
@@ -229,6 +232,12 @@ class HttpTests(unittest.TestCase):
         with self.session() as camera:
             camera.reboot()
         self.assertEqual(FakeWeb.calls[-1], "magicBox.reboot")
+
+    def test_factory_reset_levels(self):
+        for everything, level in ((False, 1), (True, 0)):  # the other way round from Uniview
+            with self.session() as camera:
+                camera.factory_reset(everything)
+            self.assertEqual(FakeWeb.calls[-1], f"/cgi-bin/magicBox.cgi?action=resetSystemEx&type={level}")
 
     def test_wrong_password_is_tried_once(self):
         with self.assertRaises(LoginError):

@@ -9,7 +9,7 @@ Tick several devices to act on them together.</p>"""
 CCTV = """<b>CCTV</b>
 <p>Finds cameras and recorders only, including ones on the wrong subnet, and shows which still need setting up.</p>
 <p><b>To use it:</b> press <b>Find Cameras</b>. Tick cameras and use <b>Actions</b>, or right-click one.</p>
-<p>Dahua cameras can be given a password, IP address and time from here. Click a Dahua camera's status to see
+<p>Dahua and Uniview cameras can be given a password, IP address and time from here. Click a camera's status to see
 its picture.</p>"""
 
 UNIFI = """<b>UniFi</b>

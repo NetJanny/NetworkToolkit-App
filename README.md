@@ -11,9 +11,9 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
 - **CCTV**: lists only CCTV devices, grouped as Dahua, Hikvision, Uniview, Ajax and Other, with type
   (camera, PTZ, ANPR, NVR, switch…), model, firmware, serial and whether each one still needs setting up.
   Finds cameras on the wrong subnet too.
-  Dahua cameras can also be set up from here: first password, IP address (single or batch), password change,
-  time / NTP, restart, snapshot, live view and RTSP link. Tick several and use **Actions** to change them together.
-  Click a Dahua camera's status for a picture that refreshes every 1.5 seconds.
+  Dahua and Uniview cameras can also be set up from here: first password, IP address (single or batch), password change,
+  time / NTP, restart, factory reset, snapshot, live view and RTSP link. Tick several and use **Actions** to change them together.
+  Click a Dahua or Uniview camera's status for a picture that refreshes every 1.5 seconds.
   **Default password** is tried first, once per camera. Passwords and pictures are forgotten when the app closes.
 - **UniFi**: finds UniFi access points and other Ubiquiti devices, and registers new ones with your controller.
   Tick several and press **Adopt** to do them together. Can also check a device's controller connection and restart it.
@@ -69,7 +69,7 @@ serial numbers and your own Net Scan notes are left out unless you tick them.
 ### How cameras are found
 
 Devices that share an IP address are all listed and marked **Shared IP**, which needs Npcap on the local network.
-Password, time, restart and picture actions are off for them until one has been given another address.
+Password, time, restart, reset and picture actions are off for them until one has been given another address.
 
 A VPN that blocks untunnelled traffic (WireGuard's kill-switch, for example) also blocks local cameras: they then
 show only a brand, IP and MAC address. Turn the VPN off to search the local network.
@@ -82,12 +82,17 @@ show only a brand, IP and MAC address. Turn the VPN off to search the local netw
 | Ajax | MAC address, plus ONVIF if it is enabled in the Ajax app. Hubs share the same MAC range, so they can appear too. Ajax cameras give their serial and firmware, but their MAC only on the local network |
 | Other | ONVIF, or a MAC address registered to a CCTV maker such as Axis, Hanwha or Reolink |
 
-### Setting up Dahua cameras
+### Setting up Dahua and Uniview cameras
 
 Right-click a camera, or tick several and right-click one of them.
 
-- The first password and IP address are sent by multicast, so they work while the camera is on another subnet.
+- Dahua: the first password and IP address are sent by multicast, so they work while the camera is on another subnet.
   The other actions need the camera to be on a network this PC can reach.
+- Uniview: every action needs the camera to be on a network this PC can reach. If it isn't, change its address in
+  EZTools first.
+  New passwords need 9 to 32 characters with letters, numbers and symbols.
+- **Factory reset** can keep the IP address and passwords, or erase everything. Tested on a Uniview camera; on Dahua it
+  follows the HTTP API manual and is not yet tested on a real device.
 - New addresses are checked first, and any already in use are skipped, unless you tick
   **Allow addresses that are already in use**.
 - A refused password is never retried, and it stops the rest of the batch, so cameras don't lock you out.

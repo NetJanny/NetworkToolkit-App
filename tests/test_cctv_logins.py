@@ -26,6 +26,14 @@ class LoginChoiceTests(unittest.TestCase):
         self.assertEqual(self.tab._cctv_candidate(self.a), ("user", "Own-1"))
         self.assertEqual(self.tab._cctv_candidate(self.b), ("admin", "Default-1"))
 
+    def test_a_full_reset_forgets_everything_about_that_camera(self):
+        self.default = "Default-1"
+        self.tab._cctv_pictures = {"A": (b"", 0)}
+        self.tab._cctv_login_refused(self.a, ("admin", "Default-1"))
+        self.tab._cctv_logins["A"] = ("admin", "Old-1")
+        self.tab._cctv_forget(self.a)
+        self.assertEqual((self.tab._cctv_logins, self.tab._cctv_refused, self.tab._cctv_pictures), ({}, set(), {}))
+
     def test_refused_default_is_not_repeated(self):
         self.default = "Default-1"
         self.tab._cctv_login_refused(self.a, ("admin", "Default-1"))

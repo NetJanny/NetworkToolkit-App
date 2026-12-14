@@ -10,8 +10,6 @@ DH-IPC-HFW3849T1P, firmware 2.800):
 
 import base64
 import hashlib
-import http.client
-import ipaddress
 import json
 import secrets
 import socket
@@ -19,8 +17,9 @@ import time
 from datetime import datetime
 
 from cctv import dahua
+from cctv.camera_http import CameraHttp
 from cctv.errors import CameraError, LoginError
-from cctv.models import NEEDS_SETUP, normalize_mac, valid_ip
+from cctv.models import NEEDS_SETUP, normalize_mac
 
 ADMIN = "admin"
 
@@ -220,18 +219,11 @@ class DhipClient:
 
 # -- HTTP (needs a login) ---------------------------------------------------------
 
-class DahuaSession:
+class DahuaSession(CameraHttp):
     """A logged-in session with the camera's web API. Use with `with`."""
 
-    TIMEOUT = 8
-    MAX_REPLY = 16 * 1024 * 1024
-
     def __init__(self, ip, user, password, port=80):
-        address = valid_ip(ip)
-        if not address or not ipaddress.IPv4Address(address).is_private:
-            raise CameraError("Only cameras on a private network can be configured.")
-        self._host, self._port = address, port or 80
-        self._user, self._password = user, password
+        super().__init__(ip, user, password, port)
         self._session = None
         self._realm = ""
         self._next_id = 1
@@ -246,20 +238,6 @@ class DahuaSession:
                 self._call("global.logout")
             except CameraError:
                 pass
-
-    def _http(self, method, path, body=None, headers=None):
-        connection = http.client.HTTPConnection(self._host, self._port, timeout=self.TIMEOUT)
-        try:
-            connection.request(method, path, body, headers or {})
-            response = connection.getresponse()
-            data = response.read(self.MAX_REPLY + 1)
-        except (OSError, http.client.HTTPException) as exc:
-            raise CameraError(f"Could not connect to {self._host}: {exc or type(exc).__name__}") from exc
-        finally:
-            connection.close()
-        if len(data) > self.MAX_REPLY:
-            raise CameraError("The camera's reply was too large.")
-        return response, data
 
     def _post(self, path, method, params):
         message = {"method": method, "params": params, "id": self._next_id}
@@ -332,54 +310,31 @@ class DahuaSession:
         table = {**table, "Enable": True, "Address": server}
         self._call("configManager.setConfig", {"name": "NTP", "table": table, "options": []})
 
-    def snapshot(self, channel=1):
-        """JPEG bytes of the current picture."""
-        path = f"/cgi-bin/snapshot.cgi?channel={int(channel)}"
+    def factory_reset(self, everything=False):
+        """Back to factory settings, then a restart. Unless `everything`, the network settings
+        and users are kept. (From Dahua's HTTP API manual 3.26, section 4.6.22.)"""
+        response, data = self._cgi(f"/cgi-bin/magicBox.cgi?action=resetSystemEx&type={0 if everything else 1}")
+        if response.status != 200 or data.strip().upper() != b"OK":
+            raise CameraError(f"The camera refused the reset (HTTP {response.status}).")
+        self._session = None  # it restarts: nothing to log out of
+
+    def _cgi(self, path):
+        """A GET with a digest login, which this part of the camera uses instead of the session."""
         response, data = self._http("GET", path)
         if response.status == 401:
             header = self._digest(response.getheader("WWW-Authenticate") or "", "GET", path)
             response, data = self._http("GET", path, headers={"Authorization": header})
         if response.status == 401:
-            raise LoginError("The camera refused the user name or password for pictures.")
+            raise LoginError("The camera refused the user name or password.")
+        return response, data
+
+    def snapshot(self, channel=1):
+        """JPEG bytes of the current picture."""
+        response, data = self._cgi(f"/cgi-bin/snapshot.cgi?channel={int(channel)}")
         if response.status != 200 or not data.startswith(b"\xff\xd8"):
             raise CameraError(f"The camera did not send a picture (HTTP {response.status}).")
         return data
 
-    def _digest(self, challenge, method, path):
-        """One digest answer. (urllib's version silently retries, which can lock the account.)"""
-        from urllib.request import parse_http_list, parse_keqv_list
-
-        scheme, _, rest = challenge.partition(" ")
-        try:
-            fields = parse_keqv_list(parse_http_list(rest))
-            realm, nonce = fields["realm"], fields["nonce"]
-        except (KeyError, ValueError) as exc:
-            raise CameraError("The camera uses a login type this app doesn't support.") from exc
-        if scheme.lower() != "digest" or fields.get("algorithm", "MD5").upper() != "MD5":
-            raise CameraError("The camera uses a login type this app doesn't support.")
-
-        def md5(text):
-            return hashlib.md5(text.encode("utf-8")).hexdigest()
-
-        ha1, ha2 = md5(f"{self._user}:{realm}:{self._password}"), md5(f"{method}:{path}")
-        values = {"username": self._user, "realm": realm, "nonce": nonce, "uri": path}
-        extra = ""
-        if "auth" in fields.get("qop", "").split(","):
-            count, client_nonce = "00000001", secrets.token_hex(8)
-            values["response"] = md5(f"{ha1}:{nonce}:{count}:{client_nonce}:auth:{ha2}")
-            values["cnonce"] = client_nonce
-            extra = f", qop=auth, nc={count}"
-        else:
-            values["response"] = md5(f"{ha1}:{nonce}:{ha2}")
-        if "opaque" in fields:
-            values["opaque"] = fields["opaque"]
-        return "Digest " + ", ".join(f'{name}="{value}"' for name, value in values.items()) + extra
-
 
 def live_url(device, sub_stream=False, login=""):
     return f"rtsp://{login}{device.ip}:554/cam/realmonitor?channel=1&subtype={int(sub_stream)}"
-
-
-def rtsp_url(device, sub_stream=False):
-    """Stream address with placeholders: real passwords never go on the clipboard."""
-    return live_url(device, sub_stream, "USERNAME:PASSWORD@")

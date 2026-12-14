@@ -7,11 +7,11 @@ import socket
 from PyQt6 import QtCore
 from PyQt6.QtCore import pyqtSignal
 
-from cctv.dahua_setup import ADMIN, DahuaSession, DhipClient
+from cctv import uniview_setup
+from cctv.brand_setup import ADMIN, SETUP_BRANDS, open_session
+from cctv.dahua_setup import DhipClient
 from cctv.errors import CameraError, LoginError
-from cctv.models import DAHUA, normalize_mac
-
-SETUP_BRANDS = (DAHUA,)  # brands whose set-up is built and tested
+from cctv.models import UNIVIEW, normalize_mac
 
 
 def mac_using_ip(ip, local_ip):
@@ -48,6 +48,10 @@ class AddressCheckWorker(QtCore.QThread):
 
 def initialise_job(password):
     def run(device, local_ip):
+        if device.brand == UNIVIEW:
+            with open_session(device, ADMIN, uniview_setup.FACTORY_PASSWORD) as camera:
+                camera.initialise(password)
+            return "Set up"
         with DhipClient(local_ip, device.mac) as camera:
             return camera.initialise(password) or "Set up"
     return run
@@ -62,6 +66,8 @@ def network_job(user, password, settings, allow_duplicates=False):
             owner = mac_using_ip(new["ip"], local_ip)
             if owner and owner != device.mac:
                 raise CameraError(f"{new['ip']} is already used by {owner}. Nothing was changed.")
+        if device.brand == UNIVIEW:
+            return _change_uniview_network(device, local_ip, user, password, new)
         with DhipClient(local_ip, device.mac) as camera:
             camera.set_network(user, password, port=device.device_port, **new)
             found = camera.wait_for(lambda d: d.dhcp is True if new["dhcp"] else d.ip == new["ip"])
@@ -71,9 +77,20 @@ def network_job(user, password, settings, allow_duplicates=False):
     return run
 
 
+def _change_uniview_network(device, local_ip, user, password, new):
+    with open_session(device, user, password) as camera:
+        camera.set_network(**new)
+    address = uniview_setup.wait_for_network(local_ip, device, user, password, new["ip"], new["dhcp"])
+    if not address:
+        raise CameraError(
+            "The change was sent, but the camera can't be reached from this PC now. Search again in a minute."
+        )
+    return f"Now at {address}" + (" (DHCP)" if new["dhcp"] else "")
+
+
 def password_job(user, password, new_password):
     def run(device, _local_ip):
-        with DahuaSession(device.ip, user, password, device.http_port) as camera:
+        with open_session(device, user, password) as camera:
             camera.change_password(new_password)
         return "Password changed"
     return run
@@ -81,15 +98,23 @@ def password_job(user, password, new_password):
 
 def reboot_job(user, password):
     def run(device, _local_ip):
-        with DahuaSession(device.ip, user, password, device.http_port) as camera:
+        with open_session(device, user, password) as camera:
             camera.reboot()
         return "Restarting: allow about a minute"
     return run
 
 
+def reset_job(user, password, everything):
+    def run(device, _local_ip):
+        with open_session(device, user, password) as camera:
+            camera.factory_reset(everything)
+        return "Resetting: allow about two minutes, then search again"
+    return run
+
+
 def time_job(user, password, ntp_server):
     def run(device, _local_ip):
-        with DahuaSession(device.ip, user, password, device.http_port) as camera:
+        with open_session(device, user, password) as camera:
             camera.set_time()
             if ntp_server:
                 camera.set_ntp(ntp_server)
@@ -145,5 +170,5 @@ class CctvActionWorker(QtCore.QThread):
 
 __all__ = [
     "ADMIN", "SETUP_BRANDS", "AddressCheckWorker", "CctvActionWorker", "initialise_job", "mac_using_ip",
-    "network_job", "password_job", "reboot_job", "time_job",
+    "network_job", "password_job", "reboot_job", "reset_job", "time_job",
 ]

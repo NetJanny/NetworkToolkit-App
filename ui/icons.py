@@ -186,6 +186,12 @@ def _restart(p):
     p.drawPolyline([QPointF(7.2, 1), QPointF(5.2, 3.4), QPointF(8, 5)])
 
 
+def _reset(p):
+    _restart(p)
+    p.drawLine(QPointF(6.2, 6.2), QPointF(9.8, 9.8))
+    p.drawLine(QPointF(9.8, 6.2), QPointF(6.2, 9.8))
+
+
 def _play(p):
     p.drawRoundedRect(QRectF(1.5, 2.5, 13, 11), 2, 2)
     p.drawPolygon([QPointF(6.5, 5.5), QPointF(6.5, 10.5), QPointF(10.5, 8)])
@@ -227,6 +233,7 @@ _SHAPES = {
     "key": _key,
     "clock": _clock,
     "restart": _restart,
+    "reset": _reset,
     "play": _play,
     "picture": _picture,
     "eye": _eye,

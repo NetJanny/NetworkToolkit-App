@@ -14,7 +14,8 @@ from PyQt6.QtCore import pyqtSignal
 
 import npcap
 from cctv import dahua, hikvision, onvif
-from cctv.models import AJAX, DAHUA, HIKVISION, OTHER, UNIVIEW, CctvDevice, DeviceRegistry, normalize_mac
+from cctv.models import AJAX, DAHUA, HIKVISION, OTHER, UNIVIEW, UNKNOWN, CctvDevice, DeviceRegistry, normalize_mac
+from cctv.uniview_setup import setup_state
 from scanner_workers import ArpScanWorker, PortScanWorker
 
 PROTOCOLS = (dahua, hikvision, onvif)
@@ -134,6 +135,8 @@ class CctvDiscoveryWorker(QtCore.QThread):
             self._list_other_makers()
         if not self._stop_requested:
             self._read_onvif_details()
+        if not self._stop_requested:
+            self._read_uniview_setup()
         if not self._stop_requested and self._registry.devices:
             self.status_update.emit("Checking for devices that share an address...")
             answers = self._all_arp_answers()
@@ -307,6 +310,22 @@ class CctvDiscoveryWorker(QtCore.QThread):
                     brand=device.brand, ip=device.ip, mac=device.mac, endpoint=device.endpoint,
                     sources={onvif.SOURCE}, **details,
                 ))
+
+    def _read_uniview_setup(self):
+        """Uniview's search doesn't say whether the factory password is still in use."""
+        devices = [
+            d for d in self._registry.devices
+            if d.brand == UNIVIEW and d.mac and d.http_port and can_query_directly(d.ip)
+        ]
+        if not devices:
+            return
+        with concurrent.futures.ThreadPoolExecutor(max_workers=32) as pool:
+            states = list(pool.map(
+                lambda d: UNKNOWN if self._stop_requested else setup_state(d.ip, d.http_port), devices
+            ))
+        for device, state in zip(devices, states):
+            if state != UNKNOWN:
+                self._report(CctvDevice(brand=UNIVIEW, ip=device.ip, mac=device.mac, setup=state))
 
     def _all_arp_answers(self):
         """{ip: MACs} of everything answering for the addresses of the devices found."""

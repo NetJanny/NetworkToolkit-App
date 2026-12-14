@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 )
 
 from cctv import device_types, vendor_tools
+from cctv.brand_setup import SETUP_BRANDS
 from cctv.models import AJAX, DAHUA, GROUPS, HIKVISION, NEEDS_SETUP, OTHER, READY, UNIVIEW
 from scanner_workers import host_count, retain_thread
 from ui import icons, theme
@@ -571,7 +572,7 @@ class CctvTabMixin:
         """Why a set-up action can't be used on this device, or ''."""
         if device.brand == AJAX:
             return "only in the Ajax app"
-        if device.brand != DAHUA:
+        if device.brand not in SETUP_BRANDS:
             return f"not available for {device.maker or 'this brand'} yet" if device.brand == OTHER else f"not available for {device.brand} yet"
         if self._cctv_worker is not None:
             return "wait for the search to finish"
@@ -581,6 +582,11 @@ class CctvTabMixin:
             return "set it up first"
         if not needs_login and device.setup != NEEDS_SETUP:
             return "already set up"
+        if device.brand == UNIVIEW:  # no multicast route: see uniview_setup
+            if self._cctv_on_other_subnet(device):
+                return "on another subnet: use EZTools"
+            if device.shared_with:
+                return "another device has the same IP: use EZTools"
         if needs_http and self._cctv_on_other_subnet(device):
             return "change its IP address first"
         if needs_http and device.shared_with:  # it could reach the wrong one
@@ -591,7 +597,7 @@ class CctvTabMixin:
         """Why this device can't be looked through, or ''. (Looking is fine during a search.)"""
         if device.brand == AJAX:
             return "only in the Ajax app"
-        if device.brand != DAHUA:
+        if device.brand not in SETUP_BRANDS:
             return f"not available for {device.maker or 'this brand'} yet" if device.brand == OTHER else f"not available for {device.brand} yet"
         if device.setup == NEEDS_SETUP:
             return "set it up first"
@@ -620,6 +626,7 @@ class CctvTabMixin:
             ("key", "Change password…", self._cctv_change_password, True, True),
             ("clock", "Set time / NTP…", self._cctv_set_time, True, True),
             ("restart", "Restart…", self._cctv_reboot, True, True),
+            ("reset", "Factory reset…", self._cctv_reset, True, True),
         ):
             reasons = [self._cctv_setup_block(device, needs_login, needs_http) for device in targets]
             usable = [device for device, reason in zip(targets, reasons) if not reason]
@@ -656,19 +663,30 @@ class CctvTabMixin:
         if self._cctv_logins.get(device.mac) == login:
             del self._cctv_logins[device.mac]
 
+    def _cctv_forget(self, device):
+        """After a full reset: neither the old login nor a refused one means anything now."""
+        self._cctv_logins.pop(device.mac, None)
+        self._cctv_pictures.pop(device.mac, None)
+        self._cctv_refused = {entry for entry in self._cctv_refused if entry[0] != device.mac}
+
     def _run_cctv_job(self, title, devices, job, login=None, new_login=None, search_after=False):
-        """login: the one the job uses. new_login: the one that works afterwards, if different."""
+        """login: the one the job uses. new_login: the one that works afterwards, if different.
+        Returns the devices it worked on."""
         from ui.cctv_dialogs import ProgressDialog
 
-        dialog = ProgressDialog(
-            self, title, devices, job, self._cctv_local_ip,
-            lambda device: self._cctv_login_worked(device, new_login or login),
-        )
+        done = []
+
+        def worked(device):
+            done.append(device)
+            self._cctv_login_worked(device, new_login or login)
+
+        dialog = ProgressDialog(self, title, devices, job, self._cctv_local_ip, worked)
         dialog.exec()
         for device in dialog.refused:
             self._cctv_login_refused(device, login)
         if search_after and dialog.any_success:
             self.start_cctv_search()
+        return done
 
     def _cctv_initialise(self, devices):
         from cctv.actions import ADMIN, initialise_job
@@ -728,6 +746,18 @@ class CctvTabMixin:
             login = dialog.login()
             self._run_cctv_job("Restarting", devices, reboot_job(*login), login=login)
 
+    def _cctv_reset(self, devices):
+        from cctv.actions import reset_job
+        from ui.cctv_dialogs import ResetDialog
+
+        dialog = ResetDialog(self, devices, self._cctv_login(devices))
+        if dialog.exec():
+            login, everything = dialog.login(), dialog.everything()
+            wiped = self._run_cctv_job("Factory Reset", devices, reset_job(*login, everything), login=login)
+            if everything:
+                for device in wiped:
+                    self._cctv_forget(device)
+
     # -- pictures and video -----------------------------------------------------------
 
     def _cctv_view(self, window_class, device):
@@ -771,7 +801,7 @@ class CctvTabMixin:
                     window.close()
 
     def _copy_cctv_rtsp(self, device):
-        from cctv.dahua_setup import rtsp_url
+        from cctv.brand_setup import rtsp_url
 
         self._copy_to_clipboard(rtsp_url(device), "RTSP link (add the user name and password)")
 
