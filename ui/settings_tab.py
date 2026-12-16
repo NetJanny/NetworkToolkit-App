@@ -86,6 +86,18 @@ class SettingsTabMixin:
         appearance_form.addRow("", self.system_accent_checkbox)
         sections_layout.addWidget(appearance_card)
 
+        help_card, help_form = self._make_settings_section_card("Help")
+        self.tutorial_button = QPushButton("Show Tutorial")
+        self.tutorial_button.setToolTip("A quick tour of each tab")
+        self.tutorial_button.setMinimumHeight(30)
+        self.tutorial_button.clicked.connect(self.show_tutorial)
+        tutorial_row = QHBoxLayout()
+        tutorial_row.addWidget(self.tutorial_button)
+        tutorial_row.addWidget(QLabel("A quick tour of what each tab does."))
+        tutorial_row.addStretch(1)
+        help_form.addRow(tutorial_row)
+        sections_layout.addWidget(help_card)
+
         performance_card, performance_form = self._make_settings_section_card("Performance", 180, help_text.PERFORMANCE)
 
         thread_section = QVBoxLayout()

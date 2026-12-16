@@ -38,6 +38,8 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
 
 Point at a **?** icon to see what a tab or tool does. **F1** to **F6** switch tabs.
 
+On first start a short tour explains each tab. It can be skipped, and run again from **Settings > Help**.
+
 ### Online column
 
 | Symbol | Meaning |

@@ -37,6 +37,30 @@ MONITOR = """<b>Device Online Monitor</b>
 see when one comes back after a restart.</p>
 <p><b>To add devices:</b> right-click them in Net Scan, CCTV or UniFi and choose <b>Add to monitor</b>.</p>"""
 
+# The first-start tutorial: one card per tab, as (tab name, title, HTML).
+TOUR = (
+    ("Net Scan", "Welcome to Network Toolkit", """<p>Here's a quick look at each tab. Use the arrows to move between
+them, or skip the tour at any time.</p>
+<p><b>Net Scan</b> finds every device on a network and shows its name, maker, ping time and open ports. Pick an
+adapter and press <b>ARP Scan Network</b>. Right-click a device to open it, connect to it or monitor it.</p>"""),
+    ("CCTV", "CCTV", """<p>Finds cameras and recorders, even ones on the wrong subnet, and shows which still need
+setting up.</p>
+<p>Dahua and Uniview cameras can be given a password, IP address and time from here, or factory reset.</p>"""),
+    ("UniFi", "UniFi", """<p>Finds UniFi access points and other Ubiquiti devices, and points new ones at your
+controller so they can be adopted.</p>
+<p><b>Check Status</b> shows whether a device can reach its controller.</p>"""),
+    ("Network Tools", "Network Tools", """<p>A set of tools for testing a connection and finding things out: Connection
+Check, ping, trace route, DNS lookup, Wi-Fi info, speed test, DHCP and switch port finders, a temporary DHCP
+server, a subnet calculator and a site report.</p>
+<p>Point at the <b>?</b> beside a tool's name to see what it does.</p>"""),
+    ("IP Settings", "IP Settings", """<p>Changes this PC's own IP address, for example to reach a device on another
+subnet. Save the addresses you use often as presets.</p>
+<p><b>Set DHCP</b> goes back to getting an address automatically.</p>"""),
+    ("Settings", "Settings", """<p>The theme, scanning options and updates. Changes are saved straight away.</p>
+<p>The <b>?</b> at the top right explains whichever tab you're on, and <b>F1</b> to <b>F6</b> switch tabs. You can run
+this tour again from here, under <b>Help</b>.</p>"""),
+)
+
 # Added to the help of every tab.
 TAB_KEYS = "<p>Press <b>F1</b> to <b>F6</b> to switch tabs.</p>"
 

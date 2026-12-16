@@ -1,7 +1,7 @@
 import csv
 import os
 import sys
-from PyQt6.QtCore import QSettings
+from PyQt6.QtCore import QSettings, QTimer
 from PyQt6.QtGui import QFont, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
@@ -21,7 +21,7 @@ from ui.settings_tab import SettingsTabMixin
 from ui.status_window import NetworkStatusWindow, StatusButton
 from ui.unifi_tab import UnifiTabMixin
 from scanner_workers import stop_all_threads
-from ui import help_text, theme
+from ui import help_text, theme, tutorial
 from ui.widgets import HelpIcon
 
 from app_paths import (
@@ -71,6 +71,9 @@ class NetworkScannerApp(
         self.tools_grid = None
         self.tools_cards = {}
         self.status_window = None
+        self.tutorial = None
+        # Only a brand new install starts the tour by itself; anyone who has used the app before has a saved window.
+        self._first_start = self.settings.value("geometry") is None
         # When each list was last filled, for the site report
         self._scan_finished_at = self._cctv_finished_at = self._unifi_finished_at = None
         self.common_port_names = {
@@ -283,6 +286,24 @@ class NetworkScannerApp(
         elif self.status_window is not None and self.status_window.isVisible():
             self.status_window.close()
 
+    def show_tutorial(self):
+        """The guided tour of the tabs (see ui/tutorial.py)."""
+        if self.tutorial is not None:
+            return
+        pages = {self.tabs.tabText(i): self.tabs.widget(i) for i in range(self.tabs.count())}
+        steps = [(pages[name], title, html) for name, title, html in help_text.TOUR if name in pages]
+        self.tutorial = tutorial.TutorialOverlay(self, self.tabs, steps)
+        self.tutorial.finished.connect(self._on_tutorial_finished)
+        self.tutorial.start()
+
+    def _on_tutorial_finished(self):
+        self.tutorial = None
+        self.settings.setValue(tutorial.SETTING_KEY, True)
+
+    def show_tutorial_on_first_start(self):
+        if self._first_start and not self.settings.value(tutorial.SETTING_KEY, False, type=bool):
+            self.show_tutorial()
+
     def _update_tab_help(self):
         self.tab_help_icon.setToolTip(self._tab_help[self.tabs.currentWidget()] + help_text.TAB_KEYS)
 
@@ -371,6 +392,7 @@ def main():
     )
     window = NetworkScannerApp()
     window.show()
+    QTimer.singleShot(400, window.show_tutorial_on_first_start)  # once the window has been laid out
     if window.settings.value("status_window_open", False, type=bool):
         window.status_button.setChecked(True)
     sys.exit(app.exec())
