@@ -364,13 +364,14 @@ class NetworkToolsTabMixin:
     TOOLS_CARD_MIN_WIDTH = 440
     TOOLS_MAX_COLUMNS = 3
     # Columns available -> rows of (card, columns it spans). The speed test is wide.
+    # Most used tools first, the occasional ones (switch port, temporary DHCP server) last.
     TOOLS_LAYOUTS = {
-        1: [[("check", 1)], [("lldp", 1)], [("dhcp", 1)], [("dhcp_server", 1)], [("ping", 1)], [("trace", 1)],
-            [("dns", 1)], [("wifi", 1)], [("speed", 1)], [("cidr", 1)], [("links", 1)], [("report", 1)]],
-        2: [[("check", 1), ("lldp", 1)], [("dhcp", 1), ("dhcp_server", 1)], [("ping", 1), ("trace", 1)],
-            [("dns", 1), ("cidr", 1)], [("wifi", 2)], [("speed", 2)], [("links", 2)], [("report", 2)]],
-        3: [[("check", 1), ("lldp", 1), ("ping", 1)], [("dhcp", 1), ("dhcp_server", 1), ("dns", 1)],
-            [("wifi", 2), ("trace", 1)], [("speed", 2), ("cidr", 1)], [("links", 1), ("report", 2)]],
+        1: [[("check", 1)], [("speed", 1)], [("ping", 1)], [("trace", 1)], [("dns", 1)], [("wifi", 1)],
+            [("dhcp", 1)], [("cidr", 1)], [("report", 1)], [("links", 1)], [("lldp", 1)], [("dhcp_server", 1)]],
+        2: [[("check", 1), ("ping", 1)], [("speed", 2)], [("trace", 1), ("dns", 1)], [("wifi", 2)],
+            [("dhcp", 1), ("cidr", 1)], [("report", 2)], [("links", 2)], [("lldp", 1), ("dhcp_server", 1)]],
+        3: [[("check", 1), ("speed", 2)], [("ping", 1), ("trace", 1), ("dns", 1)], [("wifi", 2), ("dhcp", 1)],
+            [("cidr", 1), ("report", 2)], [("links", 1), ("lldp", 1), ("dhcp_server", 1)]],
     }
 
     def _update_network_tools_layouts(self):
