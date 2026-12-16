@@ -84,6 +84,13 @@ app looks for one first, but can't always see it.</p>
 <p>It gives out addresses only: no gateway, DNS or internet. It skips addresses that are in use, and stops by itself
 after 30 minutes at most. Devices keep their address for up to an hour, then look for a DHCP server again.</p>
 <p>It can give this PC a matching static IP, and put the old settings back afterwards. It needs Npcap.</p>""",
+    "syslog": """<b>Syslog Server</b>
+<p>Receives the log messages that cameras, recorders, switches, access points and routers can send, and shows them
+as they arrive. Useful to see why a device drops off, restarts or refuses a login.</p>
+<p>Start it, then set the device's syslog (or "log server") address to this PC's IP and port 514. Filter by text,
+severity or device, pause the list to read it, and save it as a log or CSV file.</p>
+<p>It only listens, and keeps running until you stop it or close the app. With Npcap no firewall rule is needed;
+without it, Windows may ask whether to allow the app. Nothing is sent anywhere.</p>""",
     "lldp": """<b>Switch Port Finder</b>
 <p>Shows which switch, port and VLAN this PC's network cable is plugged into.</p>
 <p>It listens for the announcements that managed switches send (LLDP or CDP), so it can take a minute. Unmanaged

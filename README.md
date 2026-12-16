@@ -27,6 +27,8 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   - Wi-Fi Info: live signal, channel and speed, and the access points in range
   - Site Report: what the app has found, as one PDF or HTML file
   - Switch Port Finder: the switch, port and VLAN the PC is plugged into (LLDP / CDP)
+  - Syslog Server: receives the log messages devices send and shows them live, with filters by text, severity
+    and device; save them as a log or CSV file. Only listens, until stopped
   - Ping Diagnostics: one-off or constant ping, with targets picked from the last scan
   - Internet Speed Test, with a history grouped by external IP
   - CIDR / subnet converter

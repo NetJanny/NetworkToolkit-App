@@ -29,7 +29,7 @@ import dhcp_server
 import npcap
 from ui import theme
 from ui.tool_base import RunTool
-from ui.widgets import NoWheelComboBox
+from ui.widgets import AdapterCombo
 
 DEFAULTS = {"server": "192.168.1.250", "mask": "255.255.255.0", "first": "192.168.1.100", "last": "192.168.1.199"}
 RESTORE_KEY = "dhcp_server_restore"
@@ -214,7 +214,6 @@ class DhcpServerTool(RunTool):
         the administrator prompt, or False. on_ip_changed() is called after this PC's address was changed."""
         super().__init__("Start DHCP Server", show_message)
         self._settings = settings
-        self._get_adapters = get_adapters
         self._run_elevated = run_elevated
         self._on_ip_changed = on_ip_changed
         self._stage = ""  # "check", "address", "serve" or "restore" while busy
@@ -223,8 +222,7 @@ class DhcpServerTool(RunTool):
         self._served = False
         self._message_color = None
 
-        self.adapter_combo = NoWheelComboBox()
-        self.adapter_combo.setMinimumHeight(30)
+        self.adapter_combo = AdapterCombo(get_adapters)
         self.edits = {
             key: QLineEdit(settings.value(f"dhcp_server_{key}", value, type=str)) for key, value in DEFAULTS.items()
         }
@@ -302,18 +300,7 @@ class DhcpServerTool(RunTool):
             self._fill_adapters()
 
     def _fill_adapters(self):
-        try:
-            found = [adapter for adapter in npcap.adapters() if adapter.connected and adapter.mac]
-        except npcap.NpcapError:
-            found = []
-        likely = self._get_adapters()
-        found.sort(key=lambda adapter: (adapter.name not in likely, adapter.name))
-        chosen = self.adapter_combo.currentData()
-        self.adapter_combo.clear()
-        for adapter in found:
-            address = str(adapter.addresses[0].ip) if adapter.addresses else "no IP address"
-            self.adapter_combo.addItem(f"{adapter.name}  ({address})", adapter.guid)
-        self.adapter_combo.setCurrentIndex(max(0, self.adapter_combo.findData(chosen)) if found else -1)
+        self.adapter_combo.refill()
 
     # -- remembering this PC's own settings --------------------------------------
 

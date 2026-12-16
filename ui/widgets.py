@@ -59,6 +59,38 @@ class NoWheelComboBox(QComboBox):
         event.ignore()
 
 
+class AdapterCombo(NoWheelComboBox):
+    """The connected adapters Npcap can use, the likely ones first. Its data is the adapter's GUID."""
+
+    def __init__(self, get_likely):
+        """get_likely() -> names of the adapters to list first."""
+        super().__init__()
+        self._get_likely = get_likely
+        self.adapters = {}  # GUID -> npcap.Adapter, as last listed
+        self.setMinimumHeight(30)
+
+    def refill(self):
+        import npcap
+
+        try:
+            found = [adapter for adapter in npcap.adapters() if adapter.connected and adapter.mac]
+        except npcap.NpcapError:
+            found = []
+        likely = self._get_likely()
+        found.sort(key=lambda adapter: (adapter.name not in likely, adapter.name))
+        chosen = self.currentData()
+        self.adapters = {adapter.guid: adapter for adapter in found}
+        self.clear()
+        for adapter in found:
+            address = str(adapter.addresses[0].ip) if adapter.addresses else "no IP address"
+            self.addItem(f"{adapter.name}  ({address})", adapter.guid)
+        self.setCurrentIndex(max(0, self.findData(chosen)) if found else -1)
+
+    def current(self):
+        """The chosen npcap.Adapter, or None."""
+        return self.adapters.get(self.currentData())
+
+
 class RecentCombo(NoWheelComboBox):
     """Editable text box with a drop-down of recent values, kept in settings.ini."""
 

@@ -31,6 +31,7 @@ from ui.dhcp_tool import DhcpTool
 from ui.dns_tool import DnsTool
 from ui.site_report_tool import SiteReportTool
 from ui.speedtest_tool import SpeedtestTool
+from ui.syslog_tool import SyslogTool
 from ui.trace_tool import TraceTool
 from ui.web_links_tool import WebLinksTool
 from ui.wifi_tool import WifiTool
@@ -138,6 +139,11 @@ class NetworkToolsTabMixin:
             self._vendor_of, self._launch_elevated_commands, self._schedule_ip_tab_refresh,
         )
         make_tool_box("dhcp_server", "Temporary DHCP Server").addWidget(self.dhcp_server_tool)
+        self.syslog_tool = SyslogTool(
+            self.mono_font, self._set_tools_message, self.settings, lambda: self._connected_adapters(wireless=True),
+            self._vendor_of, lambda: dict(self._scanned_devices()),
+        )
+        make_tool_box("syslog", "Syslog Server").addWidget(self.syslog_tool)
 
         # ---- LLDP ----
         lldp_layout = make_tool_box("lldp", "Switch Port Finder (LLDP / CDP)")
@@ -367,11 +373,13 @@ class NetworkToolsTabMixin:
     # Most used tools first, the occasional ones (switch port, temporary DHCP server) last.
     TOOLS_LAYOUTS = {
         1: [[("check", 1)], [("speed", 1)], [("ping", 1)], [("trace", 1)], [("dns", 1)], [("wifi", 1)],
-            [("dhcp", 1)], [("cidr", 1)], [("report", 1)], [("links", 1)], [("lldp", 1)], [("dhcp_server", 1)]],
+            [("dhcp", 1)], [("cidr", 1)], [("report", 1)], [("links", 1)], [("lldp", 1)], [("dhcp_server", 1)],
+            [("syslog", 1)]],
         2: [[("check", 1), ("ping", 1)], [("speed", 2)], [("trace", 1), ("dns", 1)], [("wifi", 2)],
-            [("dhcp", 1), ("cidr", 1)], [("report", 2)], [("links", 2)], [("lldp", 1), ("dhcp_server", 1)]],
+            [("dhcp", 1), ("cidr", 1)], [("report", 2)], [("links", 2)], [("lldp", 1), ("dhcp_server", 1)],
+            [("syslog", 2)]],
         3: [[("check", 1), ("speed", 2)], [("ping", 1), ("trace", 1), ("dns", 1)], [("wifi", 2), ("dhcp", 1)],
-            [("cidr", 1), ("report", 2)], [("links", 1), ("lldp", 1), ("dhcp_server", 1)]],
+            [("cidr", 1), ("report", 2)], [("links", 1), ("lldp", 1), ("dhcp_server", 1)], [("syslog", 3)]],
     }
 
     def _update_network_tools_layouts(self):
