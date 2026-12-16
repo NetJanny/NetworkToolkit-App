@@ -24,6 +24,8 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   - Temporary DHCP Server: hands out addresses for up to 30 minutes on a network that has no DHCP server
   - Trace Route: delay and loss at every hop, measured until stopped
   - DNS Lookup: compares this PC's DNS servers with public ones
+  - Traffic Watch: finds network loops (with a test frame), broadcast storms, chatty devices and flooded multicast
+    video, and shows Spanning Tree and the VLANs reaching the port
   - Wi-Fi Info: live signal, channel and speed, and the access points in range
   - Site Report: what the app has found, as one PDF or HTML file
   - Switch Port Finder: the switch, port and VLAN the PC is plugged into (LLDP / CDP)

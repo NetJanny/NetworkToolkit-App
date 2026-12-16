@@ -105,6 +105,13 @@ def _unifi(window):
                    ["IP address", "Name", "Model", "MAC address", "Firmware", "Status"], rows)
 
 
+def _traffic(window):
+    tool = window.traffic_tool
+    rows = tool.report_rows()
+    when = (tool.collected_at or datetime.now()) if rows else None  # it may still be running
+    return Section("traffic", "Loops and broadcast traffic", when, rows=rows)
+
+
 def _wifi(window):
     tool = window.wifi_tool
     when = tool.collected_at or (datetime.now() if tool.latest else None)
@@ -124,6 +131,7 @@ def _speed(window):
 def collect(window, with_serials=False, with_notes=False):
     """Every section, in the order of the report. Those without data have no `collected_at`."""
     return [
-        _network(window), _check(window), _switch(window), _dhcp(window), _wifi(window), _speed(window),
+        _network(window), _check(window), _switch(window), _dhcp(window), _traffic(window), _wifi(window),
+        _speed(window),
         _conflicts(window), _devices(window, with_serials, with_notes), _cameras(window, with_serials), _unifi(window),
     ]

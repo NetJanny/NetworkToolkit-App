@@ -33,6 +33,7 @@ from ui.site_report_tool import SiteReportTool
 from ui.speedtest_tool import SpeedtestTool
 from ui.syslog_tool import SyslogTool
 from ui.trace_tool import TraceTool
+from ui.traffic_watch_tool import TrafficWatchTool
 from ui.web_links_tool import WebLinksTool
 from ui.wifi_tool import WifiTool
 from ui.widgets import NoWheelComboBox, RecentCombo, ResultTable, TargetPicker, add_card_help
@@ -209,6 +210,11 @@ class NetworkToolsTabMixin:
         make_tool_box("trace", "Trace Route").addWidget(self.trace_tool)
         self.dns_tool = DnsTool(self.mono_font, self._set_tools_message, self.settings)
         make_tool_box("dns", "DNS Lookup").addWidget(self.dns_tool)
+        self.traffic_tool = TrafficWatchTool(
+            self.mono_font, self._set_tools_message, lambda: self._connected_adapters(wireless=True),
+            self._vendor_of, lambda: dict(self._scanned_devices()),
+        )
+        make_tool_box("traffic", "Traffic Watch (loops, storms, STP)").addWidget(self.traffic_tool)
 
         # ---- Speed test ----
         speed_layout = make_tool_box("speed", "Internet Speed Test")
@@ -372,14 +378,15 @@ class NetworkToolsTabMixin:
     # Columns available -> rows of (card, columns it spans). The speed test is wide.
     # Most used tools first, the occasional ones (switch port, temporary DHCP server) last.
     TOOLS_LAYOUTS = {
-        1: [[("check", 1)], [("speed", 1)], [("ping", 1)], [("trace", 1)], [("dns", 1)], [("wifi", 1)],
-            [("dhcp", 1)], [("cidr", 1)], [("report", 1)], [("links", 1)], [("lldp", 1)], [("dhcp_server", 1)],
-            [("syslog", 1)]],
-        2: [[("check", 1), ("ping", 1)], [("speed", 2)], [("trace", 1), ("dns", 1)], [("wifi", 2)],
+        1: [[("check", 1)], [("speed", 1)], [("ping", 1)], [("trace", 1)], [("dns", 1)], [("traffic", 1)],
+            [("wifi", 1)], [("dhcp", 1)], [("cidr", 1)], [("report", 1)], [("links", 1)], [("lldp", 1)],
+            [("dhcp_server", 1)], [("syslog", 1)]],
+        2: [[("check", 1), ("ping", 1)], [("speed", 2)], [("trace", 1), ("dns", 1)], [("traffic", 2)], [("wifi", 2)],
             [("dhcp", 1), ("cidr", 1)], [("report", 2)], [("links", 2)], [("lldp", 1), ("dhcp_server", 1)],
             [("syslog", 2)]],
-        3: [[("check", 1), ("speed", 2)], [("ping", 1), ("trace", 1), ("dns", 1)], [("wifi", 2), ("dhcp", 1)],
-            [("cidr", 1), ("report", 2)], [("links", 1), ("lldp", 1), ("dhcp_server", 1)], [("syslog", 3)]],
+        3: [[("check", 1), ("speed", 2)], [("ping", 1), ("trace", 1), ("dns", 1)], [("traffic", 2), ("dhcp", 1)],
+            [("wifi", 2), ("cidr", 1)], [("report", 2), ("links", 1)],
+            [("lldp", 1), ("dhcp_server", 1), ("syslog", 1)]],
     }
 
     def _update_network_tools_layouts(self):

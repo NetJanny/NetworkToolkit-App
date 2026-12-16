@@ -84,6 +84,12 @@ app looks for one first, but can't always see it.</p>
 <p>It gives out addresses only: no gateway, DNS or internet. It skips addresses that are in use, and stops by itself
 after 30 minutes at most. Devices keep their address for up to an hour, then look for a DHCP server again.</p>
 <p>It can give this PC a matching static IP, and put the old settings back afterwards. It needs Npcap.</p>""",
+    "traffic": """<b>Traffic Watch</b>
+<p>Finds network loops, broadcast storms and devices that flood the network, from wherever this PC is plugged in.</p>
+<p>It counts the broadcast and multicast traffic that reaches this PC, and lists the busiest devices. Every two
+seconds it sends a small test frame: if that comes back again and again, two switch ports are joined somewhere.</p>
+<p>It also shows Spanning Tree (the root switch, and how often the network changes), VLAN tags reaching this port, and
+multicast video that the switch sends to every port. It runs until stopped, and needs Npcap.</p>""",
     "syslog": """<b>Syslog Server</b>
 <p>Receives the log messages that cameras, recorders, switches, access points and routers can send, and shows them
 as they arrive. Useful to see why a device drops off, restarts or refuses a login.</p>
