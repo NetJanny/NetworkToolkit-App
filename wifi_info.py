@@ -4,7 +4,7 @@ import contextlib
 import ctypes
 from collections import Counter
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 _ACCESS_DENIED = 5
 _CONNECTED = 1
@@ -76,6 +76,7 @@ class Network:
     width: int  # MHz
     standard: str
     security: str
+    elements: tuple = field(default=(), repr=False, compare=False)  # [(id, value)], only if asked for
 
 
 @dataclass
@@ -243,7 +244,7 @@ class Wlan:
         """Asks for a fresh search. The results arrive within about four seconds."""
         self._api.WlanScan(self._handle, guid, None, None, None)  # refused while one is running: no matter
 
-    def networks(self, guid):
+    def networks(self, guid, with_elements=False):
         with self._result(self._api.WlanGetNetworkBssList, guid, None, 3, False, None) as data:
             listing = ctypes.cast(data, ctypes.POINTER(_BssList)).contents
             start = data.value + _BssList.first.offset
@@ -256,6 +257,7 @@ class Wlan:
                 found.append(Network(
                     item.ssid.text(), _mac(item.bssid), item.rssi, band, channel, width_of(elements),
                     _STANDARDS.get(item.phy, "Unknown"), security_of(elements, bool(item.capability & 0x10)),
+                    tuple(elements) if with_elements else (),
                 ))
             return sorted(found, key=lambda network: -network.rssi)
 

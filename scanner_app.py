@@ -18,6 +18,7 @@ from ui.ip_tab import IpTabMixin
 from ui.net_scan_tab import NetScanTabMixin
 from ui.network_tools_tab import NetworkToolsTabMixin
 from ui.settings_tab import SettingsTabMixin
+from ui.status_window import NetworkStatusWindow, StatusButton
 from ui.unifi_tab import UnifiTabMixin
 from scanner_workers import stop_all_threads
 from ui import help_text, theme
@@ -69,6 +70,7 @@ class NetworkScannerApp(
         self.constant_ping_process = None
         self.tools_grid = None
         self.tools_cards = {}
+        self.status_window = None
         # When each list was last filled, for the site report
         self._scan_finished_at = self._cctv_finished_at = self._unifi_finished_at = None
         self.common_port_names = {
@@ -110,6 +112,7 @@ class NetworkScannerApp(
         self.settings.setValue("chunk_size", self.chunk_size)
         self.settings.setValue("strip_localdomain", self.strip_localdomain)
         self.settings.setValue("auto_port_scan", self.auto_port_scan)
+        self.settings.setValue("status_window_open", self.status_button.isChecked())
         self.save_table_settings()
         self.save_hostname_cache()
         self._shutdown_background_work()
@@ -130,6 +133,8 @@ class NetworkScannerApp(
                     pass
 
         self._close_cctv_views()
+        if self.status_window is not None:
+            self.status_window.close()
 
         from PyQt6.QtCore import QProcess
         process = self.constant_ping_process
@@ -224,11 +229,15 @@ class NetworkScannerApp(
             self.ip_tab: help_text.IP_SETTINGS,
             self.settings_tab: help_text.SETTINGS,
         }
-        # One icon at the top right that always explains the tab being shown.
+        # At the top right: the Network Status window, and an icon that always explains the tab being shown.
+        self.status_button = StatusButton()
+        self.status_button.toggled.connect(self._toggle_status_window)
         self.tab_help_icon = HelpIcon("")
         corner = QWidget()
         corner_layout = QHBoxLayout(corner)
         corner_layout.setContentsMargins(0, 4, 14, 4)
+        corner_layout.setSpacing(6)
+        corner_layout.addWidget(self.status_button)
         corner_layout.addWidget(self.tab_help_icon)
         self.tabs.setCornerWidget(corner)
         self._update_tab_help()
@@ -264,6 +273,15 @@ class NetworkScannerApp(
         self.update_notice.setVisible(False)
         self.update_notice.clicked.connect(self._open_updates)
         self.status_bar.addPermanentWidget(self.update_notice)
+
+    def _toggle_status_window(self, on):
+        if on:
+            if self.status_window is None:
+                self.status_window = NetworkStatusWindow(self.settings, self._vendor_of)
+                self.status_window.closed.connect(lambda: self.status_button.setChecked(False))
+            self.status_window.present(self)
+        elif self.status_window is not None and self.status_window.isVisible():
+            self.status_window.close()
 
     def _update_tab_help(self):
         self.tab_help_icon.setToolTip(self._tab_help[self.tabs.currentWidget()] + help_text.TAB_KEYS)
@@ -353,4 +371,6 @@ def main():
     )
     window = NetworkScannerApp()
     window.show()
+    if window.settings.value("status_window_open", False, type=bool):
+        window.status_button.setChecked(True)
     sys.exit(app.exec())

@@ -32,6 +32,9 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   - CIDR / subnet converter
   - Web links
 - **IP Settings**: change the IP settings of a network adapter, with saved presets.
+- **Network Status** (the icon at the right of the tabs): a small window that stays above all others and shows
+  the Ethernet, Wi-Fi and VPN connections in use, live: IP address, gateway ping, internet, time connected and traffic.
+  For Wi-Fi also the network, signal and access point; for a VPN whether it carries all traffic. Reopens with the app.
 
 Point at a **?** icon to see what a tab or tool does. **F1** to **F6** switch tabs.
 
@@ -56,6 +59,7 @@ with the address in amber. Ping times and open ports on those rows can come from
 | Tool | Contacts |
 | --- | --- |
 | Connection Check | Cloudflare (1.1.1.1), Google (8.8.8.8) and Microsoft's connection test page |
+| Network Status | Cloudflare (1.1.1.1), or Google (8.8.8.8) if that fails: a connection opened every 15 seconds |
 | DNS Lookup | Cloudflare, Google and Quad9, if **Compare with public servers** is ticked. Local names are never sent |
 | Trace Route | The target you enter |
 | Speed Test | Ookla |

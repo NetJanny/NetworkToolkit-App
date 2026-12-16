@@ -209,7 +209,16 @@ def _eye(p):
     p.drawEllipse(QRectF(6, 6, 4, 4))
 
 
+def _status(p):
+    """A small panel listing two connections, each with a status light."""
+    p.drawRoundedRect(QRectF(1.5, 2.5, 13, 11), 2, 2)
+    for y in (6, 10):
+        p.drawEllipse(QRectF(4, y - 0.9, 1.8, 1.8))
+        p.drawLine(QPointF(7.5, y), QPointF(12, y))
+
+
 _SHAPES = {
+    "status": _status,
     "globe": _globe,
     "terminal": _terminal,
     "monitor": _pulse,
