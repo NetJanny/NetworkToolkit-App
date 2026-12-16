@@ -6,11 +6,13 @@ already on the PC, otherwise downloaded from Ookla after the user agrees.
 
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import shutil
 import subprocess
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from PyQt6.QtCore import QProcess, Qt, QUrl
@@ -34,6 +36,7 @@ from PyQt6.QtWidgets import (
 )
 
 import app_paths
+import dns_client
 from ui import theme
 from ui.widgets import ResultTable
 
@@ -41,6 +44,8 @@ DOWNLOAD_URL = "https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-win6
 # Same checksum as Microsoft's winget package Ookla.Speedtest.CLI 1.2.0.
 DOWNLOAD_SHA256 = "13e3d888b845d301a556419e31f14ab9bff57e3f06089ef2fd3bdc9ba6841efa"
 INSTALLED_EXE = os.path.join(app_paths.TOOLS_DIR, "speedtest.exe")
+OPENDNS_SERVERS = ("208.67.222.222", "208.67.220.220")
+_LOOKUP_POOL = ThreadPoolExecutor(max_workers=1)
 
 ROLE = Qt.ItemDataRole.UserRole
 NOTES_COLUMN = 4
@@ -89,6 +94,26 @@ def parse_result(raw):
     }
 
 
+def _is_public_ip(text):
+    try:
+        return ipaddress.ip_address(text).is_global
+    except ValueError:
+        return False
+
+
+def lookup_public_ip():
+    """This PC's public IPv4 address, as OpenDNS sees it, or None."""
+    for server in OPENDNS_SERVERS:
+        try:
+            message, _ = dns_client.query(server, "myip.opendns.com", "A", timeout=1.5)
+        except dns_client.DnsError:
+            continue
+        for record in message.answers:
+            if record.kind == "A" and _is_public_ip(record.value):
+                return record.value
+    return None
+
+
 def _number(value, unit="", digits=1):
     return f"{value:.{digits}f} {unit}".strip() if isinstance(value, (int, float)) else "Not measured"
 
@@ -115,6 +140,7 @@ class SpeedtestTool(QWidget):
         self._output = []
         self._error = ""
         self._reply = None
+        self._ip_lookup = None
         self.latest = None  # the last test since the app was opened, for the site report
         self._network = None
         data = app_paths.load_json(app_paths.SPEEDTEST_HISTORY_PATH, {})
@@ -266,6 +292,7 @@ class SpeedtestTool(QWidget):
         self._error = ""
         self.result.clear_rows()
         self._set_busy("Running speed test… this takes about 30 seconds.")
+        self._ip_lookup = _LOOKUP_POOL.submit(lookup_public_ip)
         self._process = QProcess(self)
         self._process.readyReadStandardOutput.connect(self._read)
         self._process.readyReadStandardError.connect(self._read)
@@ -293,6 +320,11 @@ class SpeedtestTool(QWidget):
             lines = [line.strip() for line in self._error.splitlines() if line.strip()]
             self._set_idle(f"Speed test failed: {lines[-1] if lines else f'exit code {exit_code}'}")
             return
+        # This PC's own public IP. The CLI's externalIp is only a fallback: it is the
+        # address the test server saw, which can be the server's own NAT address.
+        own_ip = self._ip_lookup.result() if self._ip_lookup is not None else None
+        self._ip_lookup = None
+        test["ip"] = own_ip or (test["ip"] if _is_public_ip(test["ip"]) else "Unknown")
         self._set_idle("Click a row to copy its value.")
         self.result.set_rows(result_rows(test))
         self._tests.append(test)
