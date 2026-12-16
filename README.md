@@ -24,6 +24,8 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   - Temporary DHCP Server: hands out addresses for up to 30 minutes on a network that has no DHCP server
   - Trace Route: delay and loss at every hop, measured until stopped
   - DNS Lookup: compares this PC's DNS servers with public ones
+  - Link & Line Quality: this PC's link speed, duplex and error counters; the largest packet that reaches the
+    internet (MTU); and delay, jitter and loss to the router and the internet, with a score for calls and video
   - Traffic Watch: finds network loops (with a test frame), broadcast storms, chatty devices and flooded multicast
     video, and shows Spanning Tree and the VLANs reaching the port
   - Wi-Fi Info: live signal, channel and speed, and the access points in range
@@ -68,6 +70,7 @@ with the address in amber. Ping times and open ports on those rows can come from
 | Network Status | Cloudflare (1.1.1.1), or Google (8.8.8.8) if that fails: a connection opened every 15 seconds |
 | DNS Lookup | Cloudflare, Google and Quad9, if **Compare with public servers** is ticked. Local names are never sent |
 | Trace Route | The target you enter |
+| Link & Line Quality | The internet host you enter (Cloudflare, 1.1.1.1, by default): pings only |
 | Speed Test | Ookla |
 | Updates | GitHub |
 

@@ -13,7 +13,9 @@ import npcap
 
 # IP_STATUS values from ipexport.h
 ICMP_OK = 0
+ICMP_PACKET_TOO_BIG = 11009
 ICMP_TTL_EXPIRED = 11013
+_IP_FLAG_DF = 0x02
 
 
 def run_powershell_json(script, timeout=20):
@@ -56,7 +58,7 @@ def _address_number(ip):
 
 
 def _load():
-    library = ctypes.WinDLL("iphlpapi")
+    library = ctypes.WinDLL("iphlpapi", use_last_error=True)
     library.IcmpCreateFile.restype = wintypes.HANDLE
     library.IcmpCreateFile.argtypes = []
     library.IcmpCloseHandle.argtypes = [wintypes.HANDLE]
@@ -73,19 +75,23 @@ def _load():
 _library = _load()
 
 
-def ping(ip, timeout_ms=1000, ttl=128):
-    """One ping. Returns an Echo (check its status), or None if nothing answered."""
+def ping(ip, timeout_ms=1000, ttl=128, size=32, dont_fragment=False):
+    """One ping with `size` bytes of data. Returns an Echo (check its status), or None if nothing answered.
+
+    With dont_fragment, a packet too big for this PC's own adapter gives an Echo with ICMP_PACKET_TOO_BIG."""
     handle = _library.IcmpCreateFile()
     if handle in (None, ctypes.c_void_p(-1).value):
         return None
     try:
-        payload = b"NetworkToolkit".ljust(32, b".")
-        options = _IpOptions(ttl=ttl)
+        payload = b"NetworkToolkit".ljust(size, b".")[:size]
+        options = _IpOptions(ttl=ttl, flags=_IP_FLAG_DF if dont_fragment else 0)
         buffer = ctypes.create_string_buffer(ctypes.sizeof(_EchoReply) + len(payload) + 64)
         count = _library.IcmpSendEcho(
             handle, _address_number(ip), payload, len(payload), ctypes.byref(options), buffer, len(buffer), timeout_ms,
         )
         if not count:
+            if dont_fragment and ctypes.get_last_error() == ICMP_PACKET_TOO_BIG:
+                return Echo(ip, ICMP_PACKET_TOO_BIG, 0)
             return None
         reply = _EchoReply.from_buffer(buffer)
         return Echo(socket.inet_ntoa(struct.pack("=I", reply.address)), reply.status, reply.milliseconds)

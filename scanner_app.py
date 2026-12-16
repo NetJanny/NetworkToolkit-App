@@ -151,6 +151,7 @@ class NetworkScannerApp(
         self.dhcp_server_tool.shutdown()
         self.syslog_tool.shutdown()
         self.traffic_tool.shutdown()
+        self.line_tool.shutdown()
         self.updates_card.shutdown()
 
         stop_all_threads(timeout_ms=3000)

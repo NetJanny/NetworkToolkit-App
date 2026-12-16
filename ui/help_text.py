@@ -50,8 +50,8 @@ setting up.</p>
 controller so they can be adopted.</p>
 <p><b>Check Status</b> shows whether a device can reach its controller.</p>"""),
     ("Network Tools", "Network Tools", """<p>A set of tools for testing a connection and finding things out: Connection
-Check, ping, trace route, DNS lookup, Wi-Fi info, speed test, DHCP and switch port finders, a temporary DHCP
-server, a subnet calculator and a site report.</p>
+Check, ping, trace route, DNS lookup, link and line quality, Traffic Watch for loops and storms, Wi-Fi info, speed
+test, DHCP and switch port finders, a temporary DHCP server, a syslog server, a subnet calculator and a site report.</p>
 <p>Point at the <b>?</b> beside a tool's name to see what it does.</p>"""),
     ("IP Settings", "IP Settings", """<p>Changes this PC's own IP address, for example to reach a device on another
 subnet. Save the addresses you use often as presets.</p>
@@ -84,6 +84,14 @@ app looks for one first, but can't always see it.</p>
 <p>It gives out addresses only: no gateway, DNS or internet. It skips addresses that are in use, and stops by itself
 after 30 minutes at most. Devices keep their address for up to an hour, then look for a DHCP server again.</p>
 <p>It can give this PC a matching static IP, and put the old settings back afterwards. It needs Npcap.</p>""",
+    "line": """<b>Link & Line Quality</b>
+<p><b>Check Link</b> shows this PC's link speed and duplex, and watches the adapter's error counters for 10 seconds.
+Rising errors, half duplex or 100 Mbps on a gigabit adapter usually mean a bad cable or switch port.</p>
+<p><b>Find MTU</b> finds the largest packet that reaches the internet host without being split. Less than 1500 bytes
+means PPPoE, a VPN or a tunnel on the way.</p>
+<p><b>Test Line Quality</b> pings the router and the internet host five times a second, and gives the delay, jitter,
+loss and a score for calls and video. Comparing the two shows whether a problem is on the local network or past the
+router.</p>""",
     "traffic": """<b>Traffic Watch</b>
 <p>Finds network loops, broadcast storms and devices that flood the network, from wherever this PC is plugged in.</p>
 <p>It counts the broadcast and multicast traffic that reaches this PC, and lists the busiest devices. Every two
