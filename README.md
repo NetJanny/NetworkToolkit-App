@@ -20,26 +20,6 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   Names and models that Live Network hears devices announce (LLDP, UniFi discovery) fill in what a search can't get.
   After a search that leaves any device without a name or model, it listens for LLDP for 35 seconds in the
   background to identify them (managed switches don't pass LLDP on, so this mostly finds the switch you're on)
-- **Network Tools**
-  - Connection Check: tests link, address, router, DNS, internet and VPN in turn, and says where it breaks
-  - DHCP Server Finder: every DHCP server on the network and what it hands out, without changing this PC's address.
-    Also guesses its address pool from a quick scan of the devices in use
-  - Temporary DHCP Server: hands out addresses for up to 30 minutes on a network that has no DHCP server
-  - Trace Route: delay and loss at every hop, measured until stopped
-  - DNS Lookup: compares this PC's DNS servers with public ones
-  - Link & Line Quality: this PC's link speed, duplex and error counters; the largest packet that reaches the
-    internet (MTU); and delay, jitter and loss to the router and the internet, with a score for calls and video
-  - Site Report: what the app has found, as one PDF or HTML file
-  - Switch Port Finder: the switch, port and VLAN the PC is plugged into (LLDP / CDP)
-  - Syslog Server: receives the log messages devices send and shows them live, with filters by text, severity
-    and device; save them as a log or CSV file. Only listens, until stopped
-  - SNMP Device Info: asks a switch, router, AP, printer or NAS (SNMP v1/v2c, read only) for its model, serial,
-    firmware and uptime, its ports (status, speed, description, errors, traffic, PoE), LLDP neighbours, MAC address
-    table and CPU / storage use. Find SNMP Devices checks which Net Scan devices, or a typed network, answer
-  - Ping Diagnostics: one-off or constant ping, with targets picked from the last scan
-  - Internet Speed Test, with a history grouped by external IP
-  - CIDR / subnet converter
-  - Web links
 - **Live Network** (needs Npcap): watches the wired network live, with health tiles, graphs and an event list.
   On an ordinary port it lists the devices heard with the names and models they announce (DHCP, mDNS, UPnP, NetBIOS,
   camera and UniFi discovery, LLDP) and finds loops (with a test frame), broadcast storms, chatty devices, flooded
@@ -57,6 +37,31 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
     devices look for, retries, damaged frames, slow rates, deauthentication attacks, failed joins and hidden network
     names. Saves the frames as a .pcap for Wireshark
   - A signal filter hides access points weaker than a chosen dBm
+- **Site Report**: what the app has found, as one PDF or HTML file. Tick what to include beside a preview of the
+  pages exactly as the PDF prints them. The report's look is set on the same tab: company name, logo, heading colour,
+  footer, page size and orientation, date format, file name pattern and save folder
+- **Network Tools**, in two sections:
+  - Standard
+    - Connection Check: tests link, address, router, DNS, internet and VPN in turn, and says where it breaks
+    - Ping Diagnostics: one-off or constant ping, with targets picked from the last scan
+    - Trace Route: delay and loss at every hop, measured until stopped
+    - DNS Lookup: compares this PC's DNS servers with public ones
+    - Internet Speed Test, with a history grouped by external IP
+    - Link & Line Quality: this PC's link speed, duplex and error counters; the largest packet that reaches the
+      internet (MTU); and delay, jitter and loss to the router and the internet, with a score for calls and video
+    - DHCP Server Finder: every DHCP server on the network and what it hands out, without changing this PC's address.
+      Also guesses its address pool from a quick scan of the devices in use
+    - CIDR / subnet converter
+  - Advanced
+    - Switch Port Finder: the switch, port and VLAN the PC is plugged into (LLDP / CDP)
+    - Temporary DHCP Server: hands out addresses for up to 30 minutes on a network that has no DHCP server
+    - Syslog Server: receives the log messages devices send and shows them live, with filters by text, severity
+      and device; save them as a log or CSV file. Only listens, until stopped
+    - SNMP Device Info: asks a switch, router, AP, printer or NAS (SNMP v1/v2c, read only) for its model, serial,
+      firmware and uptime, its ports (status, speed, description, errors, traffic, PoE), LLDP neighbours, MAC address
+      table and CPU / storage use. Find SNMP Devices checks which Net Scan devices, or a typed network, answer
+- **Web Links** (the globe icon at the right of the tabs, beside Network Status): your list of useful web pages,
+  grouped, with site icons. Opening a link closes the list
 - **Change IP Address** (the socket icon at the right of the tabs): a small window to give an adapter a static
   address, with saved presets, or set it back to DHCP. Shows the adapter's network and whether it is on DHCP.
 - **Network Status** (the icon at the right of the tabs): a small window that stays above all others and shows
@@ -66,9 +71,8 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   use is highlighted. Static opens Change IP Address beside it, with that adapter chosen
 
 - **Settings**: theme, scan speed and ports (with presets for jobs such as CCTV, and your own port names), and:
-  - Site Report: company name, logo, heading colour, footer, page size and orientation, date format, file name
-    pattern, save folder, which sections start ticked, which device columns to show, and leaving out offline devices or
-    the external IP. An optional Technical details section lists the scan settings used
+  - Site Report contents: which sections start ticked, which device columns to show, and leaving out offline
+    devices or the external IP. An optional Technical details section lists the scan settings used
   - Diagnostics: a log file (Errors only, Normal or Detailed), buttons to open the log and data folders, and
     **Export Support Bundle**: one .zip with this PC's details, the settings (passwords left out) and the logs.
     Shows whether Npcap is ready, and can turn it off for scans that misbehave on a VPN or unusual adapter
@@ -77,7 +81,7 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   - Clean up and reset: clear the speed test history, forget saved UniFi devices, delete downloaded tools, reset the
     window and columns, or reset every setting
 
-Point at a **?** icon to see what a tab or tool does. **F1** to **F7** switch tabs. A spinner on a tab shows something is still running there.
+Point at a **?** icon to see what a tab or tool does. **F1** to **F8** switch tabs. A spinner on a tab shows something is still running there.
 
 On first start a short tour explains each tab. It can be skipped, and run again from **Settings > Help**.
 

@@ -1,4 +1,6 @@
-"""The Settings tab's cards for diagnostics, advanced values, the site report, and clean-up and reset.
+"""Settings cards for diagnostics, advanced values, the site report, and clean-up and reset.
+
+The site report's Look And Saving card is shown on the Site Report tab, beside the preview; the rest on Settings.
 
 Each control is bound to a key in app_settings: it shows the saved value, saves a change at once,
 and is put back by "Restore Defaults". `app_settings.apply` then hands the value to the tools.
@@ -74,6 +76,8 @@ class SettingsCardsMixin:
         app_settings.apply(self.settings)
         if key == "log_level":
             diagnostics.set_level(value)
+        if key.startswith("report_"):
+            self.schedule_report_preview()
         log.debug("Setting %s changed to %r", key, value)
 
     def _bind_check(self, key, text, tooltip=""):
@@ -421,6 +425,7 @@ class SettingsCardsMixin:
         self._restore_defaults(self.REPORT_LOOK_KEYS, "site report look and saving settings")
         self._show_report_color()
         self._show_report_name_example()
+        self.schedule_report_preview()
 
     def _show_report_name_example(self):
         pattern = app_settings.get(self.settings, "report_file_pattern")
@@ -461,6 +466,7 @@ class SettingsCardsMixin:
             return
         log.info("Report logo set from %s", path)
         self._show_report_logo()
+        self.schedule_report_preview()
 
     def _remove_report_logo(self):
         try:
@@ -468,6 +474,7 @@ class SettingsCardsMixin:
         except OSError:
             pass
         self._show_report_logo()
+        self.schedule_report_preview()
 
     def _show_report_color(self):
         color = app_settings.get(self.settings, "report_heading_color")
@@ -553,6 +560,7 @@ class SettingsCardsMixin:
                 box.blockSignals(True)
                 box.setChecked(ticked(key))
                 box.blockSignals(False)
+        self.schedule_report_preview()
 
     # -- Clean up and reset ----------------------------------------------------------
 

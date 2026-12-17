@@ -121,18 +121,22 @@ def file_name(site, extension, now=None, pattern=DEFAULT_FILE_PATTERN, engineer=
     return f"{name or 'Network report'}.{extension}"
 
 
-def to_pdf(html, title, page_size="A4", orientation="landscape"):
-    """PDF bytes. A logo embedded in the HTML is handed to Qt as an image of its own."""
-    from PyQt6.QtCore import QBuffer, QIODevice, QMarginsF, QUrl
-    from PyQt6.QtGui import QImage, QPageLayout, QPageSize, QPdfWriter, QTextDocument
+def page_layout(page_size="A4", orientation="landscape"):
+    """The QPageLayout of the PDF: the margins and page numbers are added by QTextDocument.print."""
+    from PyQt6.QtCore import QMarginsF
+    from PyQt6.QtGui import QPageLayout, QPageSize
 
-    buffer = QBuffer()
-    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    writer = QPdfWriter(buffer)
-    writer.setTitle(title)
     size = QPageSize.PageSizeId.Letter if page_size == "Letter" else QPageSize.PageSizeId.A4
     turn = QPageLayout.Orientation.Portrait if orientation == "portrait" else QPageLayout.Orientation.Landscape
-    writer.setPageLayout(QPageLayout(QPageSize(size), turn, QMarginsF(0, 0, 0, 0)))
+    return QPageLayout(QPageSize(size), turn, QMarginsF(0, 0, 0, 0))
+
+
+def text_document(html):
+    """The QTextDocument the PDF is printed from (and the preview shows).
+    A logo embedded in the HTML is handed to Qt as an image of its own."""
+    from PyQt6.QtCore import QUrl
+    from PyQt6.QtGui import QImage, QTextDocument
+
     document = QTextDocument()
     match = _LOGO_RE.search(html)
     if match:
@@ -141,6 +145,19 @@ def to_pdf(html, title, page_size="A4", orientation="landscape"):
             document.addResource(QTextDocument.ResourceType.ImageResource, QUrl("report-logo"), image)
             html = html.replace(match.group(0), 'src="report-logo"')
     document.setHtml(html)
-    document.print(writer)  # adds margins and page numbers
+    return document
+
+
+def to_pdf(html, title, page_size="A4", orientation="landscape"):
+    """PDF bytes."""
+    from PyQt6.QtCore import QBuffer, QIODevice
+    from PyQt6.QtGui import QPdfWriter
+
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    writer = QPdfWriter(buffer)
+    writer.setTitle(title)
+    writer.setPageLayout(page_layout(page_size, orientation))
+    text_document(html).print(writer)  # adds margins and page numbers
     del writer  # finishes the file
     return bytes(buffer.data())

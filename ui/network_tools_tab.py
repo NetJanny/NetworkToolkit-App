@@ -24,13 +24,12 @@ from PyQt6.QtWidgets import (
 from lldp_discovery import LldpDiscoveryWorker
 from npcap import npcap_ready
 from scanner_workers import PingWorker, is_real_mac, retain_thread
-from ui import help_text, report_data, theme
+from ui import help_text, theme
 from ui.connection_check_tool import ConnectionCheckTool
 from ui.dhcp_server_tool import DhcpServerTool
 from ui.dhcp_tool import DhcpTool
 from ui.dns_tool import DnsTool
 from ui.line_quality_tool import LineQualityTool
-from ui.site_report_tool import SiteReportTool
 from ui.snmp_tool import SnmpTool
 from ui.speedtest_tool import SpeedtestTool
 from ui.syslog_tool import SyslogTool
@@ -38,6 +37,7 @@ from ui.trace_tool import TraceTool
 from ui.live_network_tab import LiveNetworkTab
 from ui.web_links_tool import WebLinksTool
 from ui.wifi_tab import WifiTab
+from ui.ip_changer import IpChangerWindow, PopupButton
 from ui.widgets import NoWheelComboBox, RecentCombo, ResultTable, TargetPicker, add_card_help
 
 
@@ -48,6 +48,29 @@ class NetworkToolsTabMixin:
             editor = self.lineEdit()
             if editor:
                 editor.deselect()
+
+    def _build_web_links_popup(self):
+        """Web Links, in a small window opened from the globe icon beside Network Status (see scanner_app)."""
+        self.links_button = PopupButton(
+            "globe", "Web Links", "<b>Web Links</b><p>Your list of useful web pages: router and controller logins, "
+            "suppliers, manuals. Opening one closes the list.</p>")
+        self.links_popup = IpChangerWindow(self, "Web Links")
+        self.web_links_tool = WebLinksTool(self.settings, self._set_tools_message)
+        self.web_links_tool.setMinimumHeight(420)
+        self.links_popup.body.addWidget(self.web_links_tool)
+        self.web_links_tool.opened.connect(lambda _url: self.links_popup.close())
+        self.links_popup.closed.connect(lambda: self.links_button.setChecked(False))
+        self.links_button.toggled.connect(self._toggle_web_links)
+
+    def _toggle_web_links(self, on):
+        if on:
+            self.web_links_tool.reload_if_changed()
+            self.links_popup.present_below(self.links_button)
+            self.web_links_tool.tree.setFocus()
+            # First time only: fetch any site icons that aren't cached yet.
+            QTimer.singleShot(500, self.web_links_tool.start_icon_downloads)
+        elif self.links_popup.isVisible():
+            self.links_popup.close()
 
     def _set_tools_message(self, message, timeout=3500):
         if hasattr(self, "status_bar"):
@@ -106,12 +129,29 @@ class NetworkToolsTabMixin:
         content = QWidget()
         scroll.setWidget(content)
 
-        # Responsive card grid: 1-3 columns depending on the available width
+        # Two headed sections, each a responsive card grid: 1-3 columns depending on the available width
         # (see _update_network_tools_layouts). Cards are placed in reading order.
-        self.tools_grid = QGridLayout(content)
-        self.tools_grid.setContentsMargins(14, 14, 14, 14)
-        self.tools_grid.setHorizontalSpacing(14)
-        self.tools_grid.setVerticalSpacing(14)
+        sections = QVBoxLayout(content)
+        sections.setContentsMargins(14, 8, 14, 14)
+        sections.setSpacing(10)
+        self.tools_grids = {}
+        for key, title, note in self.TOOLS_SECTIONS:
+            heading = QHBoxLayout()
+            heading.setSpacing(10)
+            label = QLabel(title)
+            label.setObjectName("sectionHeading")
+            heading.addWidget(label)
+            hint = QLabel(note)
+            hint.setObjectName("mutedLabel")
+            heading.addWidget(hint, 1)
+            sections.addLayout(heading)
+            grid = self.tools_grids[key] = QGridLayout()
+            grid.setContentsMargins(0, 0, 0, 8)
+            grid.setHorizontalSpacing(14)
+            grid.setVerticalSpacing(14)
+            sections.addLayout(grid)
+        sections.addStretch(1)
+        self.tools_grid = self.tools_grids["standard"]  # for the spacing; set once the cards exist
         self.tools_cards = {}
         self.tools_grid_columns = 0
 
@@ -277,17 +317,8 @@ class NetworkToolsTabMixin:
         self.tools_cidr_result.copied.connect(self._set_tools_message)
         cidr_layout.addWidget(self.tools_cidr_result, 1)
 
-        # ---- Links ----
-        links_layout = make_tool_box("links", "Web Links")
-        self.web_links_tool = WebLinksTool(self.settings, self._set_tools_message)
-        links_layout.addWidget(self.web_links_tool)
-
-        # ---- Site report ----
-        self.site_report_tool = SiteReportTool(
-            self.settings, self._set_tools_message,
-            lambda serials, notes: report_data.collect(self, serials, notes),
-        )
-        make_tool_box("report", "Site Report").addWidget(self.site_report_tool)
+        # ---- Links: a popup from the globe icon beside Network Status ----
+        self._build_web_links_popup()
 
         theme.mark_primary(self.tools_ping_run_button)
         self.prefill_tools_network_defaults()
@@ -394,44 +425,53 @@ class NetworkToolsTabMixin:
     TOOLS_MAX_COLUMNS = 3
     # Columns available -> rows of (card, columns it spans). The speed test is wide.
     # Most used tools first, the occasional ones (switch port, temporary DHCP server) last.
+    TOOLS_SECTIONS = (
+        ("standard", "Standard", "Everyday checks of a connection"),
+        ("advanced", "Advanced", "Managed switches, servers and device logs"),
+    )
+    # Section -> columns available -> rows of (card, columns it spans). The speed test is wide.
+    # Most used tools first.
     TOOLS_LAYOUTS = {
-        1: [[("check", 1)], [("speed", 1)], [("ping", 1)], [("trace", 1)], [("dns", 1)], [("line", 1)],
-            [("dhcp", 1)], [("cidr", 1)], [("report", 1)], [("links", 1)],
-            [("lldp", 1)], [("dhcp_server", 1)], [("syslog", 1)], [("snmp", 1)]],
-        2: [[("check", 1), ("ping", 1)], [("speed", 2)], [("trace", 1), ("dns", 1)], [("line", 2)],
-            [("dhcp", 1), ("cidr", 1)], [("report", 2)], [("links", 2)], [("lldp", 1), ("dhcp_server", 1)],
-            [("syslog", 2)], [("snmp", 2)]],
-        3: [[("check", 1), ("speed", 2)], [("ping", 1), ("trace", 1), ("dns", 1)], [("line", 2), ("dhcp", 1)],
-            [("report", 2), ("links", 1)], [("cidr", 1), ("lldp", 1), ("dhcp_server", 1)], [("syslog", 3)],
-            [("snmp", 3)]],
+        "standard": {
+            1: [[("check", 1)], [("speed", 1)], [("ping", 1)], [("trace", 1)], [("dns", 1)], [("line", 1)],
+                [("dhcp", 1)], [("cidr", 1)]],
+            2: [[("check", 1), ("ping", 1)], [("speed", 2)], [("trace", 1), ("dns", 1)], [("line", 2)],
+                [("dhcp", 1), ("cidr", 1)]],
+            3: [[("check", 1), ("speed", 2)], [("ping", 1), ("trace", 1), ("dns", 1)], [("line", 3)],
+                [("dhcp", 2), ("cidr", 1)]],
+        },
+        "advanced": {
+            1: [[("lldp", 1)], [("dhcp_server", 1)], [("syslog", 1)], [("snmp", 1)]],
+            2: [[("lldp", 1), ("dhcp_server", 1)], [("syslog", 2)], [("snmp", 2)]],
+            3: [[("lldp", 1), ("dhcp_server", 2)], [("syslog", 3)], [("snmp", 3)]],
+        },
     }
+
+    def _tools_rows(self, columns):
+        """Every section's rows for this many columns."""
+        return [row for section in self.TOOLS_LAYOUTS.values() for row in section[columns]]
 
     def _update_network_tools_layouts(self):
         """Re-flow the tool cards into as many columns as fit (1-3)."""
         grid = getattr(self, "tools_grid", None)
         if grid is None or not self.tools_cards:
             return
-        margins = grid.contentsMargins()
-        usable = self.network_tools_tab.width() - margins.left() - margins.right() - 24  # scrollbar allowance
+        usable = self.network_tools_tab.width() - 2 * 14 - 24  # the sections' margins, and a scrollbar allowance
         columns = self._tools_columns_that_fit(usable, grid.horizontalSpacing())
         if columns == self.tools_grid_columns:
             return
         self.tools_grid_columns = columns
 
-        for card in self.tools_cards.values():
-            grid.removeWidget(card)
-        for col in range(self.TOOLS_MAX_COLUMNS):
-            grid.setColumnStretch(col, 1 if col < columns else 0)
-        rows = self.TOOLS_LAYOUTS[columns]
-        for row, cards in enumerate(rows):
-            col = 0
-            for key, span in cards:
-                grid.addWidget(self.tools_cards[key], row, col, 1, span)
-                col += span
-        # Spare height goes to the last row, where the long lists are.
-        for row in range(grid.rowCount()):
-            grid.setRowStretch(row, 0)
-        grid.setRowStretch(len(rows) - 1, 1)
+        for section, grid in self.tools_grids.items():
+            for card in self.tools_cards.values():
+                grid.removeWidget(card)
+            for col in range(self.TOOLS_MAX_COLUMNS):
+                grid.setColumnStretch(col, 1 if col < columns else 0)
+            for row, cards in enumerate(self.TOOLS_LAYOUTS[section][columns]):
+                col = 0
+                for key, span in cards:
+                    grid.addWidget(self.tools_cards[key], row, col, 1, span)
+                    col += span
 
     def _tools_columns_that_fit(self, usable, spacing):
         """The most columns (up to 3) in which every card gets at least the width it needs.
@@ -442,7 +482,7 @@ class NetworkToolsTabMixin:
                 continue
             if all(
                 self.tools_cards[key].minimumSizeHint().width() <= cell * span + spacing * (span - 1)
-                for row in self.TOOLS_LAYOUTS[columns] for key, span in row
+                for row in self._tools_rows(columns) for key, span in row
             ):
                 return columns
         return 1
@@ -603,6 +643,3 @@ class NetworkToolsTabMixin:
         self._update_tab_help()
         if self.tabs.widget(index) is self.network_tools_tab:
             QTimer.singleShot(0, self._update_network_tools_layouts)
-            self.web_links_tool.reload_if_changed()
-            # First visit only: fetch any site icons that aren't cached yet.
-            QTimer.singleShot(500, self.web_links_tool.start_icon_downloads)

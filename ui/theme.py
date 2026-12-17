@@ -433,6 +433,10 @@ def _build_stylesheet(c, icons):
     QLabel#mutedLabel {{
         color: {c["muted"]};
     }}
+    QLabel#sectionHeading {{
+        font-size: 12pt;
+        font-weight: 600;
+    }}
 
     /* ---- Menus ---- */
     QMenu {{

@@ -18,6 +18,7 @@ from ui.ip_tab import IpTabMixin
 from ui.net_scan_tab import NetScanTabMixin
 from ui.network_tools_tab import NetworkToolsTabMixin
 from ui.settings_tab import SettingsTabMixin
+from ui.site_report_tab import SiteReportTabMixin
 from ui.ip_changer import IpButton
 from ui.status_window import NetworkStatusWindow, StatusButton
 from ui.tab_activity import TabActivity
@@ -46,7 +47,8 @@ MINIMUM_SIZE = (1117, 637)
 
 
 class NetworkScannerApp(
-    IpTabMixin, NetScanTabMixin, CctvTabMixin, UnifiTabMixin, NetworkToolsTabMixin, SettingsTabMixin, QMainWindow
+    IpTabMixin, NetScanTabMixin, CctvTabMixin, UnifiTabMixin, NetworkToolsTabMixin, SiteReportTabMixin,
+    SettingsTabMixin, QMainWindow
 ):
     def __init__(self):
         super().__init__()
@@ -148,6 +150,7 @@ class NetworkScannerApp(
 
         self._close_cctv_views()
         self.ip_changer.close()
+        self.links_popup.close()
         if self.status_window is not None:
             self.status_window.close()
 
@@ -237,13 +240,16 @@ class NetworkScannerApp(
         self.live_network_page.setObjectName("tabPage")
         self.wifi_page = QWidget()
         self.wifi_page.setObjectName("tabPage")
+        self.site_report_page = QWidget()
+        self.site_report_page.setObjectName("tabPage")
 
         self.tabs.addTab(self.net_scan_tab, "Net Scan")
         self.tabs.addTab(self.cctv_tab, "CCTV")
         self.tabs.addTab(self.unifi_tab, "UniFi")
-        self.tabs.addTab(self.network_tools_tab, "Network Tools")
         self.tabs.addTab(self.live_network_page, "Live Network")
         self.tabs.addTab(self.wifi_page, "Wi-Fi")
+        self.tabs.addTab(self.site_report_page, "Site Report")
+        self.tabs.addTab(self.network_tools_tab, "Network Tools")
         self.tabs.addTab(self.settings_tab, "Settings")
         self._tab_help = {
             self.net_scan_tab: help_text.NET_SCAN,
@@ -252,6 +258,7 @@ class NetworkScannerApp(
             self.network_tools_tab: help_text.NETWORK_TOOLS,
             self.live_network_page: help_text.LIVE_NETWORK,
             self.wifi_page: help_text.WIFI,
+            self.site_report_page: help_text.SITE_REPORT,
             self.settings_tab: help_text.SETTINGS,
         }
         # At the top right: the Network Status window, and an icon that always explains the tab being shown.
@@ -259,7 +266,7 @@ class NetworkScannerApp(
         self.status_button.toggled.connect(self._toggle_status_window)
         self.tab_help_icon = HelpIcon("")
         corner = QWidget()
-        corner_layout = QHBoxLayout(corner)
+        corner_layout = self._corner_layout = QHBoxLayout(corner)
         corner_layout.setContentsMargins(0, 4, 14, 4)
         corner_layout.setSpacing(6)
         corner_layout.addWidget(self.status_button)
@@ -283,6 +290,8 @@ class NetworkScannerApp(
         self._build_cctv_tab()
         self._build_unifi_tab()
         self._build_network_tools_tab()
+        self._corner_layout.insertWidget(0, self.links_button)  # Web Links, left of Network Status
+        self._build_site_report_tab()  # reads from every other tab's tools
         self._build_settings_tab()
         self.tab_activity = TabActivity(self.tabs, self._tab_activity,
                                         {index: f"F{index + 1}" for index in range(self.tabs.count())})

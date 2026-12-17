@@ -53,9 +53,22 @@ class LatencyGraph(QWidget):
     def __init__(self):
         super().__init__()
         self.series = []
-        self.setMinimumHeight(80)
-        self.setMaximumHeight(110)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._fit_to_font()
+
+    def _label_height(self):
+        """The strips above and below the plot hold a line of text: as tall as the font, at any Windows text size."""
+        return self.fontMetrics().height() + 1
+
+    def _fit_to_font(self):
+        labels = 2 * self._label_height()
+        self.setMinimumHeight(56 + labels)
+        self.setMaximumHeight(84 + labels)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self._fit_to_font()
 
     def set_series(self, series):
         self.series = series
@@ -65,14 +78,15 @@ class LatencyGraph(QWidget):
         colors = theme.colors()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        area = QRectF(self.rect()).adjusted(1, 12, -1, -14)
+        line = self._label_height()
+        area = QRectF(self.rect()).adjusted(1, line, -1, -line - 1)
         painter.setPen(QPen(QColor(colors["muted"]), 1))
         painter.drawRect(area)
         count = max((len(one.times) for one in self.series), default=0)
         answered = [value for one in self.series for value in one.times if value is not None]
         top = max(max(answered, default=1.0) * 1.15, 1.0)
-        painter.drawText(QRectF(area.left() + 4, 0, 200, 12), Qt.AlignmentFlag.AlignLeft, f"{top:.0f} ms")
-        painter.drawText(QRectF(area.left() + 4, area.bottom() + 1, 200, 13), Qt.AlignmentFlag.AlignLeft, "0 ms")
+        painter.drawText(QRectF(area.left() + 4, 0, 200, line), Qt.AlignmentFlag.AlignLeft, f"{top:.0f} ms")
+        painter.drawText(QRectF(area.left() + 4, area.bottom() + 1, 200, line), Qt.AlignmentFlag.AlignLeft, "0 ms")
         line_colors = theme.series_colors(len(self.series))
         x_step = area.width() / max(1, count - 1)
         for one, color in zip(self.series, line_colors):
@@ -97,7 +111,7 @@ class LatencyGraph(QWidget):
             width = painter.fontMetrics().horizontalAdvance(one.target) + 8
             x -= width
             painter.setPen(QColor(color))
-            painter.drawText(QRectF(x, area.bottom() + 1, width, 13), Qt.AlignmentFlag.AlignLeft, one.target)
+            painter.drawText(QRectF(x, area.bottom() + 1, width, line), Qt.AlignmentFlag.AlignLeft, one.target)
         painter.end()
 
 

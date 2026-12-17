@@ -174,7 +174,6 @@ class SettingsTabMixin(SettingsCardsMixin):
         sections_layout.addWidget(scanning_card)
 
         make_card = self._make_settings_section_card
-        sections_layout.addWidget(self._build_report_look_card(make_card))
         sections_layout.addWidget(self._build_report_content_card(make_card))
         sections_layout.addWidget(self._build_diagnostics_card(make_card))
         sections_layout.addWidget(self._build_advanced_card(make_card))

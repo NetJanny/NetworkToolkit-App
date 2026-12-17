@@ -1,5 +1,7 @@
 """Change IP Address: a small window for this PC's IP settings, opened from the icon beside Network Status
-(or from Network Status's Static button). The form and what it does are in ui/ip_tab.py."""
+(or from Network Status's Static button). The form and what it does are in ui/ip_tab.py.
+
+The window and its icon are also used for Web Links (see ui/network_tools_tab.py)."""
 
 from PyQt6.QtCore import QEvent, QPoint, QRect, Qt, pyqtSignal
 from PyQt6.QtGui import QGuiApplication
@@ -32,21 +34,21 @@ def place_below(anchor, size, screen):
     return QPoint(x, y)
 
 
-class IpButton(QToolButton):
-    """The icon beside Network Status that opens the window."""
+class PopupButton(QToolButton):
+    """An icon at the right of the tabs that opens a small window; checked while it is open."""
 
-    def __init__(self):
+    def __init__(self, icon_name, name, tooltip):
         super().__init__()
+        self._icon_name = icon_name
         self.setCheckable(True)
         self.setFixedSize(24, 22)
-        self.setAccessibleName("Change IP Address")
-        self.setToolTip("<b>Change IP Address</b><p>Give this PC a fixed (static) address, or set it back to "
-                        "DHCP.</p>")
+        self.setAccessibleName(name)
+        self.setToolTip(tooltip)
         self._draw()
 
     def _draw(self):
         colors = theme.colors()
-        self.setIcon(icons.icon("adapter", colors["muted"], colors["accent"]))
+        self.setIcon(icons.icon(self._icon_name, colors["muted"], colors["accent"]))
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -54,15 +56,23 @@ class IpButton(QToolButton):
             self._draw()
 
 
+class IpButton(PopupButton):
+    """The icon beside Network Status that opens the window."""
+
+    def __init__(self):
+        super().__init__("adapter", "Change IP Address",
+                         "<b>Change IP Address</b><p>Give this PC a fixed (static) address, or set it back to DHCP.</p>")
+
+
 class IpChangerWindow(QWidget):
     """A frameless panel, above other windows, that the form is put into (`body`)."""
 
     closed = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, title="Change IP Address"):
         super().__init__(parent, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.WindowStaysOnTopHint)
-        self.setWindowTitle("Change IP Address")
+        self.setWindowTitle(title)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)  # for the rounded corners
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -80,15 +90,15 @@ class IpChangerWindow(QWidget):
         self.header.setToolTip("Drag to move")
         header = QHBoxLayout(self.header)
         header.setContentsMargins(0, 0, 0, 0)
-        title = QLabel("Change IP Address")
-        title.setObjectName("ipTitle")
-        title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        heading = QLabel(title)
+        heading.setObjectName("ipTitle")
+        heading.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.close_button = QToolButton()
         self.close_button.setText("✕")
         self.close_button.setFixedSize(24, 24)
         self.close_button.setToolTip("Close (Esc)")
         self.close_button.clicked.connect(self.close)
-        header.addWidget(title)
+        header.addWidget(heading)
         header.addStretch(1)
         header.addWidget(self.close_button)
         self.header.installEventFilter(self)

@@ -1,8 +1,8 @@
-"""Site Report card: saves what the app has found as one HTML or PDF file."""
+"""The Site Report tab's controls: what goes in the report, and saving it as one HTML or PDF file."""
 
 import os
 
-from PyQt6.QtCore import QStandardPaths, QTimer, QUrl
+from PyQt6.QtCore import QStandardPaths, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -46,6 +46,9 @@ def report_style(settings):
 
 
 class SiteReportTool(QWidget):
+    changed = pyqtSignal()  # something that could change the report: for the preview
+    COLUMNS = 2  # of tick boxes
+
     def __init__(self, settings, show_message, collect):
         """collect(with_serials, with_notes) -> list of site_report.Section"""
         super().__init__()
@@ -68,8 +71,11 @@ class SiteReportTool(QWidget):
         layout.addLayout(names)
         self.notes = QPlainTextEdit()
         self.notes.setPlaceholderText("Notes: what was done, and anything left to do")
-        self.notes.setMinimumHeight(48)
+        self.notes.setMinimumHeight(90)
         layout.addWidget(self.notes, 1)
+        for edit in (self.site, self.engineer):
+            edit.textChanged.connect(self.changed)
+        self.notes.textChanged.connect(self.changed)
 
         hint = QLabel("Tick what to include. Grey items haven't been checked since the app was opened.")
         hint.setObjectName("mutedLabel")
@@ -86,6 +92,8 @@ class SiteReportTool(QWidget):
         self.device_notes = QCheckBox("Net Scan notes")
         self.device_notes.setToolTip("Add your own notes from the Net Scan list. Read them through first.")
         self.device_notes.setChecked(app_settings.get(settings, "report_notes"))
+        for check in (self.serials, self.device_notes):
+            check.toggled.connect(self.changed)
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
@@ -127,7 +135,8 @@ class SiteReportTool(QWidget):
             check = self._checks.get(section.key)
             if check is None:
                 check = self._checks[section.key] = QCheckBox()
-                self._grid.addWidget(check, position // 3, position % 3)
+                check.toggled.connect(self.changed)
+                self._grid.addWidget(check, position // self.COLUMNS, position % self.COLUMNS)
             available = section.collected_at is not None
             if available and not check.isEnabled() or not check.text():
                 # Ticked once, when it first has something, if Settings says so.
@@ -138,7 +147,13 @@ class SiteReportTool(QWidget):
         if self._grid.indexOf(self.serials) < 0:
             for offset, check in enumerate((self.serials, self.device_notes)):
                 position = len(sections) + offset
-                self._grid.addWidget(check, position // 3, position % 3)
+                self._grid.addWidget(check, position // self.COLUMNS, position % self.COLUMNS)
+        self.changed.emit()  # new results may have come in
+
+    def page_settings(self):
+        """(page size, orientation) chosen for the PDF."""
+        get = lambda key: app_settings.get(self._settings, key)  # noqa: E731
+        return get("report_page_size"), get("report_orientation")
 
     def build(self):
         """(title, HTML) of the report as ticked."""
@@ -161,8 +176,7 @@ class SiteReportTool(QWidget):
     def _encode(self, kind, title, html):
         if kind == "html":
             return html.encode("utf-8")
-        get = lambda key: app_settings.get(self._settings, key)  # noqa: E731
-        return site_report.to_pdf(html, title, get("report_page_size"), get("report_orientation"))
+        return site_report.to_pdf(html, title, *self.page_settings())
 
     def save(self, kind):
         self.refresh()

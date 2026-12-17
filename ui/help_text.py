@@ -20,6 +20,9 @@ UNIFI = """<b>UniFi</b>
 
 NETWORK_TOOLS = """<b>Network Tools</b>
 <p>Small tools for testing a connection and looking things up.</p>
+<p><b>Standard</b> has the everyday checks: connection check, ping, trace route, DNS, speed, line quality, DHCP and
+subnets. <b>Advanced</b> has the tools for managed switches and servers: the switch port finder, a temporary DHCP
+server, a syslog server and SNMP.</p>
 <p>Point at the <b>?</b> beside a tool's name to see what it does.</p>"""
 
 LIVE_NETWORK = """<b>Live Network</b>
@@ -49,8 +52,26 @@ deauthentication attacks, failed joins (often a wrong password) and hidden netwo
 between them (this uses WlanHelper.exe, which comes with Npcap), and run the app as administrator if it won't start.
 <b>Save Capture</b> saves the frames as a .pcap file for Wireshark.</p>"""
 
+SITE_REPORT = """<b>Site Report</b>
+<p>Puts what the app has found since it was opened into one PDF or HTML file, to hand over or keep after a job.</p>
+<p><b>To use it:</b> run the scans and tools you want in it first, then tick them on the left. The preview on the right
+shows the pages exactly as the PDF will print them, and follows every change.</p>
+<p>Your company name, logo, heading colour, page size and file name are set below the ticks. Which sections start
+ticked, and the device list's columns, are in <b>Settings</b>.</p>
+<p>It never includes passwords or camera pictures. Serial numbers and your own device notes are only included if you
+tick them.</p>"""
+
+REPORT_DETAILS = """<b>This Report</b>
+<p>The site, engineer and notes for this job, and what to put in the report.</p>
+<p>Grey items haven't been run since the app was opened: run them on their tab and they can be ticked here.</p>
+<p><b>Save PDF</b> and <b>Save HTML</b> save what the preview shows.</p>"""
+
+REPORT_PREVIEW = """<b>Preview</b>
+<p>The report's pages as the PDF will print them, on the page size and orientation chosen under Look And Saving.</p>
+<p>The HTML file has the same content as one long page.</p>"""
+
 SETTINGS = """<b>Settings</b>
-<p>How the app looks, how it scans, the site report, diagnostics and updates. Changes are saved straight away.</p>
+<p>How the app looks, how it scans, what the site report includes, diagnostics and updates. Changes are saved straight away.</p>
 <p>Timeouts, test servers and Traffic Watch alarm levels are under <b>Advanced</b>. If something goes wrong, turn up
 the log under <b>Diagnostics</b> and export a support bundle.</p>
 <p>The list on the right shows the device names remembered from earlier scans.</p>"""
@@ -72,9 +93,6 @@ setting up.</p>
     ("UniFi", "UniFi", """<p>Finds UniFi access points and other Ubiquiti devices, and points new ones at your
 controller so they can be adopted.</p>
 <p><b>Check Status</b> shows whether a device can reach its controller.</p>"""),
-    ("Network Tools", "Network Tools", """<p>A set of tools for testing a connection and finding things out: Connection
-Check, ping, trace route, DNS lookup, link and line quality, speed test, DHCP and switch port finders, a temporary DHCP server, a syslog server, a subnet calculator and a site report.</p>
-<p>Point at the <b>?</b> beside a tool's name to see what it does.</p>"""),
     ("Live Network", "Live Network", """<p>Watches the wired network live: the devices heard and what they are,
 loops, broadcast storms, Spanning Tree, DHCP servers, IP conflicts and the router, with health tiles at the top.</p>
 <p>Plugged into a mirror (SPAN) port, it also shows the conversations and protocols between other devices.</p>"""),
@@ -82,16 +100,24 @@ loops, broadcast storms, Spanning Tree, DHCP servers, IP conflicts and the route
 point and channel in range, roaming and problems as they happen.</p>
 <p>With an adapter that supports <b>monitor mode</b>, it hears every frame on a channel: clients, retries, airtime and
 deauthentication attacks.</p>"""),
-    ("Settings", "Settings", """<p>The theme, scanning options, the site report's look, diagnostics and updates.
+    ("Site Report", "Site Report", """<p>Puts what the app has found into one PDF or HTML file to hand over after a
+job: tick what to include, and the preview shows the pages as they will print.</p>
+<p>Your company name, logo and colours are set here too.</p>"""),
+    ("Network Tools", "Network Tools", """<p>A set of tools for testing a connection and finding things out.</p>
+<p><b>Standard:</b> Connection Check, ping, trace route, DNS lookup, link and line quality, speed test, DHCP server
+finder and a subnet calculator. <b>Advanced:</b> switch port finder, a temporary DHCP server, a syslog server and SNMP
+device info.</p>
+<p>Point at the <b>?</b> beside a tool's name to see what it does.</p>"""),
+    ("Settings", "Settings", """<p>The theme, scanning options, what the site report includes, diagnostics and updates.
 Changes are saved straight away.</p>
-<p>The <b>?</b> at the top right explains whichever tab you're on, and <b>F1</b> to <b>F7</b> switch tabs. The icons beside it open
-<b>Network Status</b>, a small window showing this PC's connections live, and <b>Change IP Address</b>, for a static
-address or DHCP. You can run
+<p>The <b>?</b> at the top right explains whichever tab you're on, and <b>F1</b> to <b>F8</b> switch tabs. The icons beside it open
+<b>Web Links</b>, your list of useful web pages, <b>Network Status</b>, a small window showing this PC's connections
+live, and <b>Change IP Address</b>, for a static address or DHCP. You can run
 this tour again from here, under <b>Help</b>.</p>"""),
 )
 
 # Added to the help of every tab.
-TAB_KEYS = "<p>Press <b>F1</b> to <b>F7</b> to switch tabs.</p>"
+TAB_KEYS = "<p>Press <b>F1</b> to <b>F8</b> to switch tabs.</p>"
 
 # Cards on the Network Tools tab, by the key used there.
 TOOLS = {
@@ -161,15 +187,6 @@ to them.</p>""",
     "cidr": """<b>CIDR / Subnet Converter</b>
 <p>Works out the details of a subnet.</p>
 <p>Enter a CIDR such as 192.168.1.0/24 in the top row, or an IP address and subnet mask in the second row.</p>""",
-    "report": """<b>Site Report</b>
-<p>Puts what the app has found since it was opened into one file, to hand over or keep after a job.</p>
-<p><b>To use it:</b> run the scans and tools you want in it first, then tick them here.</p>
-<p>It never includes passwords or camera pictures. Serial numbers and your own device notes are only included if you
-tick them.</p>
-<p>Your company name, logo, page size, file name and which sections start ticked are set in <b>Settings</b>.</p>""",
-    "links": """<b>Web Links</b>
-<p>Your list of useful web pages, grouped by category.</p>
-<p>Point at a link to see its address.</p>""",
 }
 
 PERFORMANCE = """<b>Performance</b>
@@ -214,7 +231,7 @@ REPORT_LOOK = """<b>Site Report: Look And Saving</b>
 <p><b>Save in:</b> a fixed folder for reports. Left empty, the last folder used is offered.</p>"""
 
 REPORT_CONTENT = """<b>Site Report: Contents</b>
-<p>Which sections start ticked on the Site Report card, and what the device list shows. You can still change the
+<p>Which sections start ticked on the Site Report tab, and what the device list shows. You can still change the
 ticks for each report.</p>
 <p><b>Technical details</b> adds the app's version and scan settings, which help explain why a scan missed a
 device.</p>

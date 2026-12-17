@@ -1,4 +1,5 @@
-"""Web Links card: links from web_links.json, grouped, with cached site icons."""
+"""Web Links: links from web_links.json, grouped, with cached site icons. Shown in a popup from the globe icon
+beside Network Status, which closes when a link is opened (`opened`)."""
 
 import ipaddress
 import json
@@ -223,6 +224,8 @@ class LinkDialog(QDialog):
 
 
 class WebLinksTool(QWidget):
+    opened = pyqtSignal(str)  # the URL just opened
+
     def __init__(self, settings, show_message):
         super().__init__()
         self._show_message = show_message
@@ -379,6 +382,7 @@ class WebLinksTool(QWidget):
         link = self._link_of(item)
         if link:
             QDesktopServices.openUrl(QUrl(link["url"]))
+            self.opened.emit(link["url"])
 
     def _edit(self, item):
         dialog = LinkDialog(self, self._categories(), self._link_of(item))
