@@ -90,6 +90,10 @@ class SiteReportTabMixin:
         self.report_preview = QPrintPreviewWidget(self._report_printer)
         self.report_preview.paintRequested.connect(self._paint_report_preview)
         self.report_preview.previewChanged.connect(self._show_report_page_count)
+        # Fit Width and Whole Page never need sideways scrolling, but Qt's fit leaves the pages a pixel wider than
+        # the view: without this, a needless horizontal scroll bar appears once there is a vertical one.
+        self.report_preview.findChild(QGraphicsView).setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         preview_layout.addWidget(self.report_preview, 1)
         outer.addWidget(preview_box, 3)
 
