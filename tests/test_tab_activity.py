@@ -97,11 +97,12 @@ class UnifiLldpTests(unittest.TestCase):
             unifi_tab.UnifiTabMixin._start_unifi_lldp(window)
         worker.assert_not_called()
 
-    def test_a_device_with_a_name_or_model_is_not_unknown(self):
+    def test_missing_either_detail_counts(self):
         window = self.window()
-        window._unifi_devices["a"].model = "U6-Lite"
+        window._unifi_devices["a"].model = "U6-Lite"  # still no name
+        window._unifi_devices["s"].name, window._unifi_devices["s"].model = "Core", "USW-24"
         self.assertEqual([d.mac for d in unifi_tab.UnifiTabMixin._unifi_missing_details(window)],
-                         ["F4:E2:C6:00:00:09"])
+                         ["F4:E2:C6:00:00:01"])
 
 
 if __name__ == "__main__":

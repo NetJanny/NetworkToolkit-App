@@ -264,11 +264,11 @@ class UnifiTabMixin:
     # -- names and models from LLDP ------------------------------------------------
 
     def _unifi_missing_details(self):
-        """Devices nothing is known about: no name and no model, from the search or saved from before."""
-        return [device for device in self._unifi_devices.values() if not device.name and not device.model]
+        """Devices missing a name or a model, after the search and what was saved from before."""
+        return [device for device in self._unifi_devices.values() if not device.name or not device.model]
 
     def _start_unifi_lldp(self):
-        """Listens in the background for one LLDP interval, only when some device has neither a name nor a model
+        """Listens in the background for one LLDP interval, only when some device is missing a name or a model
         (adopted devices don't answer the search, but they still announce themselves)."""
         from lldp_discovery import LldpDiscoveryWorker
         from npcap import npcap_ready
@@ -296,8 +296,8 @@ class UnifiTabMixin:
         missing = len(self._unifi_missing_details())
         if missing:
             left = max(0, self._unifi_lldp_worker.ENOUGH_SECONDS - elapsed) if self._unifi_lldp_worker else 0
-            self.unifi_summary.setText(f"{self._unifi_lldp_text} Listening for LLDP to identify {missing} unknown "
-                                       f"device{'s' if missing != 1 else ''}… ({left} s)")
+            self.unifi_summary.setText(f"{self._unifi_lldp_text} Listening for LLDP to fill in {missing} "
+                                       f"device{'s' if missing != 1 else ''} missing a name or model… ({left} s)")
 
     def _on_unifi_lldp(self, info):
         """One LLDP announcement: matched to a device by its MAC address, else by its management IP."""
@@ -313,7 +313,7 @@ class UnifiTabMixin:
             (d for d in self._unifi_devices.values() if d.ip in addresses), None)
         if device is None:
             return
-        gaps = not device.name and not device.model
+        gaps = (not device.name and name) or (not device.model and model)
         self._learn_unifi_device(device.mac, name, model, "UniFi")
         if gaps:
             self._unifi_lldp_filled += 1
@@ -325,8 +325,8 @@ class UnifiTabMixin:
         if filled:
             text += f" Filled in {filled} from LLDP."
         if missing:
-            text += (f" {missing} still unknown: managed switches don't pass LLDP on, so use Check Status "
-                     "(or a mirror port).")
+            text += (f" {missing} still missing a name or model: managed switches don't pass LLDP on, so use "
+                     "Check Status (or a mirror port).")
         self.unifi_summary.setText(text)
 
     # -- table -------------------------------------------------------------------
