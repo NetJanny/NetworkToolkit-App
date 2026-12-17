@@ -128,6 +128,16 @@ as they arrive. Useful to see why a device drops off, restarts or refuses a logi
 severity or device, pause the list to read it, and save it as a log or CSV file.</p>
 <p>It only listens, and keeps running until you stop it or close the app. With Npcap no firewall rule is needed;
 without it, Windows may ask whether to allow the app. Nothing is sent anywhere.</p>""",
+    "snmp": """<b>SNMP Device Info</b>
+<p>Asks a managed switch, router, access point, printer or NAS about itself over SNMP: its name, model, serial
+number, firmware, uptime and location, every port with its status, speed, description, errors and traffic, the
+devices it has heard over LLDP, its MAC address table (which device is on which port), PoE power per port and its
+processor and memory use.</p>
+<p>SNMP has to be turned on in the device, with a read-only community string (often "public"). Type the device's IP
+and click <b>Ask Device</b>. <b>Find SNMP Devices</b> asks every device found by Net Scan, or a network typed in
+the box such as 192.168.1.0/24, to show which ones answer.</p>
+<p>It only reads (v1 and v2c); it never changes a setting. The community string isn't saved. Parts a device doesn't
+offer are listed at the end of the summary.</p>""",
     "lldp": """<b>Switch Port Finder</b>
 <p>Shows which switch, port and VLAN this PC's network cable is plugged into.</p>
 <p>It listens for the announcements that managed switches send (LLDP or CDP), so it can take a minute. Unmanaged

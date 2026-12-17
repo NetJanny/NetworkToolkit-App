@@ -336,7 +336,7 @@ class NetworkScannerApp(
         tools = self.network_tools_tab
         names = {"ConnectionCheckTool": "connection check", "DhcpServerTool": "temporary DHCP server",
                  "DhcpTool": "DHCP server finder", "DnsTool": "DNS lookup", "LineQualityTool": "line quality test",
-                 "SyslogTool": "syslog server", "TraceTool": "trace route"}
+                 "SyslogTool": "syslog server", "SnmpTool": "SNMP query", "TraceTool": "trace route"}
         for tool in tools.findChildren(RunTool):
             add(tools, names.get(type(tool).__name__, tool._button_text.lower()), tool.busy())
         add(tools, "speed test", self.speedtest_tool.busy())

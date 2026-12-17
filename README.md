@@ -33,6 +33,9 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   - Switch Port Finder: the switch, port and VLAN the PC is plugged into (LLDP / CDP)
   - Syslog Server: receives the log messages devices send and shows them live, with filters by text, severity
     and device; save them as a log or CSV file. Only listens, until stopped
+  - SNMP Device Info: asks a switch, router, AP, printer or NAS (SNMP v1/v2c, read only) for its model, serial,
+    firmware and uptime, its ports (status, speed, description, errors, traffic, PoE), LLDP neighbours, MAC address
+    table and CPU / storage use. Find SNMP Devices checks which Net Scan devices, or a typed network, answer
   - Ping Diagnostics: one-off or constant ping, with targets picked from the last scan
   - Internet Speed Test, with a history grouped by external IP
   - CIDR / subnet converter

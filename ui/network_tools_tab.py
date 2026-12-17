@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
 
 from lldp_discovery import LldpDiscoveryWorker
 from npcap import npcap_ready
-from scanner_workers import PingWorker, retain_thread
+from scanner_workers import PingWorker, is_real_mac, retain_thread
 from ui import help_text, report_data, theme
 from ui.connection_check_tool import ConnectionCheckTool
 from ui.dhcp_server_tool import DhcpServerTool
@@ -31,6 +31,7 @@ from ui.dhcp_tool import DhcpTool
 from ui.dns_tool import DnsTool
 from ui.line_quality_tool import LineQualityTool
 from ui.site_report_tool import SiteReportTool
+from ui.snmp_tool import SnmpTool
 from ui.speedtest_tool import SpeedtestTool
 from ui.syslog_tool import SyslogTool
 from ui.trace_tool import TraceTool
@@ -146,6 +147,9 @@ class NetworkToolsTabMixin:
             self._vendor_of, lambda: dict(self._scanned_devices()),
         )
         make_tool_box("syslog", "Syslog Server").addWidget(self.syslog_tool)
+        self.snmp_tool = SnmpTool(self.mono_font, self._set_tools_message, self.settings, self._vendor_of,
+                                  lambda: dict(self._scanned_devices()), self._scanned_macs)
+        make_tool_box("snmp", "SNMP Device Info").addWidget(self.snmp_tool)
 
         # ---- LLDP ----
         lldp_layout = make_tool_box("lldp", "Switch Port Finder (LLDP / CDP)")
@@ -393,12 +397,13 @@ class NetworkToolsTabMixin:
     TOOLS_LAYOUTS = {
         1: [[("check", 1)], [("speed", 1)], [("ping", 1)], [("trace", 1)], [("dns", 1)], [("line", 1)],
             [("dhcp", 1)], [("cidr", 1)], [("report", 1)], [("links", 1)],
-            [("lldp", 1)], [("dhcp_server", 1)], [("syslog", 1)]],
+            [("lldp", 1)], [("dhcp_server", 1)], [("syslog", 1)], [("snmp", 1)]],
         2: [[("check", 1), ("ping", 1)], [("speed", 2)], [("trace", 1), ("dns", 1)], [("line", 2)],
             [("dhcp", 1), ("cidr", 1)], [("report", 2)], [("links", 2)], [("lldp", 1), ("dhcp_server", 1)],
-            [("syslog", 2)]],
+            [("syslog", 2)], [("snmp", 2)]],
         3: [[("check", 1), ("speed", 2)], [("ping", 1), ("trace", 1), ("dns", 1)], [("line", 2), ("dhcp", 1)],
-            [("report", 2), ("links", 1)], [("cidr", 1), ("lldp", 1), ("dhcp_server", 1)], [("syslog", 3)]],
+            [("report", 2), ("links", 1)], [("cidr", 1), ("lldp", 1), ("dhcp_server", 1)], [("syslog", 3)],
+            [("snmp", 3)]],
     }
 
     def _update_network_tools_layouts(self):
@@ -450,6 +455,16 @@ class NetworkToolsTabMixin:
             name = self.device_table.item(row, 2).text().strip()
             devices.append((ip, "" if name == "---" else name))
         return sorted(devices, key=lambda device: ipaddress.IPv4Address(device[0]))
+
+    def _scanned_macs(self):
+        """{MAC: "ip  hostname"} for the Net Scan devices with a known MAC."""
+        found = {}
+        for row in range(self.device_table.rowCount()):
+            mac = self.device_table.item(row, 4).text().strip().upper().replace("-", ":")
+            ip, name = self.device_table.item(row, 3).text().strip(), self.device_table.item(row, 2).text().strip()
+            if is_real_mac(mac):
+                found[mac] = f"{ip}  {name}" if name and name != "---" else ip
+        return found
 
     def _parse_targets(self, raw_text):
         text = (raw_text or "").replace("\n", ",")
