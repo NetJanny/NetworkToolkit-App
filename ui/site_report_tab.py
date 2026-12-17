@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
 
 import diagnostics
 import site_report
-from ui import help_text, report_data
+from ui import help_text, report_data, theme
 from ui.site_report_tool import SiteReportTool
 from ui.widgets import add_card_help
 
@@ -77,7 +77,7 @@ class SiteReportTabMixin:
                                ("page", "Whole Page", "One whole page at a time")):
             button = QPushButton(text)
             button.setMinimumHeight(28)
-            button.setCheckable(True)
+            theme.mark_toggle(button)
             button.setToolTip(tip)
             button.clicked.connect(lambda _=False, mode=key: self._set_report_zoom(mode))
             self.report_zoom_buttons[key] = button

@@ -208,6 +208,16 @@ def mark_primary(*buttons):
         style.polish(button)
 
 
+def mark_toggle(*buttons):
+    """Checkable buttons that pick one of a few modes: the one in use is shown selected, like the CCTV filters."""
+    for button in buttons:
+        button.setCheckable(True)
+        button.setProperty("toggle", True)
+        style = button.style()
+        style.unpolish(button)
+        style.polish(button)
+
+
 def _windows_theme(app):
     """"dark" or "light", as set in Windows Settings > Personalisation > Colours."""
     scheme = app.styleHints().colorScheme()
@@ -405,6 +415,10 @@ def _build_stylesheet(c, icons):
         background: {c["border"]};
         border-color: {c["border"]};
         color: {c["muted"]};
+    }}
+    QPushButton[toggle="true"]:checked {{
+        background: {c["selection"]};
+        border: 1px solid {c["accent"]};
     }}
     QToolButton {{
         background: transparent;
