@@ -100,14 +100,14 @@ loops, broadcast storms, Spanning Tree, DHCP servers, IP conflicts and the route
 point and channel in range, roaming and problems as they happen.</p>
 <p>With an adapter that supports <b>monitor mode</b>, it hears every frame on a channel: clients, retries, airtime and
 deauthentication attacks.</p>"""),
-    ("Site Report", "Site Report", """<p>Puts what the app has found into one PDF or HTML file to hand over after a
-job: tick what to include, and the preview shows the pages as they will print.</p>
-<p>Your company name, logo and colours are set here too.</p>"""),
     ("Network Tools", "Network Tools", """<p>A set of tools for testing a connection and finding things out.</p>
 <p><b>Standard:</b> Connection Check, ping, trace route, DNS lookup, link and line quality, speed test, DHCP server
 finder and a subnet calculator. <b>Advanced:</b> switch port finder, a temporary DHCP server, a syslog server and SNMP
 device info.</p>
 <p>Point at the <b>?</b> beside a tool's name to see what it does.</p>"""),
+    ("Site Report", "Site Report", """<p>Puts what the app has found into one PDF or HTML file to hand over after a
+job: tick what to include, and the preview shows the pages as they will print.</p>
+<p>Your company name, logo and colours are set here too.</p>"""),
     ("Settings", "Settings", """<p>The theme, scanning options, what the site report includes, diagnostics and updates.
 Changes are saved straight away.</p>
 <p>The <b>?</b> at the top right explains whichever tab you're on, and <b>F1</b> to <b>F8</b> switch tabs. The icons beside it open

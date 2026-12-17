@@ -248,8 +248,8 @@ class NetworkScannerApp(
         self.tabs.addTab(self.unifi_tab, "UniFi")
         self.tabs.addTab(self.live_network_page, "Live Network")
         self.tabs.addTab(self.wifi_page, "Wi-Fi")
-        self.tabs.addTab(self.site_report_page, "Site Report")
         self.tabs.addTab(self.network_tools_tab, "Network Tools")
+        self.tabs.addTab(self.site_report_page, "Site Report")
         self.tabs.addTab(self.settings_tab, "Settings")
         self._tab_help = {
             self.net_scan_tab: help_text.NET_SCAN,

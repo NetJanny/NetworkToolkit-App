@@ -37,9 +37,6 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
     devices look for, retries, damaged frames, slow rates, deauthentication attacks, failed joins and hidden network
     names. Saves the frames as a .pcap for Wireshark
   - A signal filter hides access points weaker than a chosen dBm
-- **Site Report**: what the app has found, as one PDF or HTML file. Tick what to include beside a preview of the
-  pages exactly as the PDF prints them. The report's look is set on the same tab: company name, logo, heading colour,
-  footer, page size and orientation, date format, file name pattern and save folder
 - **Network Tools**, in two sections:
   - Standard
     - Connection Check: tests link, address, router, DNS, internet and VPN in turn, and says where it breaks
@@ -60,6 +57,9 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
     - SNMP Device Info: asks a switch, router, AP, printer or NAS (SNMP v1/v2c, read only) for its model, serial,
       firmware and uptime, its ports (status, speed, description, errors, traffic, PoE), LLDP neighbours, MAC address
       table and CPU / storage use. Find SNMP Devices checks which Net Scan devices, or a typed network, answer
+- **Site Report**: what the app has found, as one PDF or HTML file. Tick what to include beside a preview of the
+  pages exactly as the PDF prints them. The report's look is set on the same tab: company name, logo, heading colour,
+  footer, page size and orientation, date format, file name pattern and save folder
 - **Web Links** (the globe icon at the right of the tabs, beside Network Status): your list of useful web pages,
   grouped, with site icons. Opening a link closes the list
 - **Change IP Address** (the socket icon at the right of the tabs): a small window to give an adapter a static
