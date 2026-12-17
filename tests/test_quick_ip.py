@@ -6,7 +6,7 @@ from PyQt6.QtCore import QRect, QSettings, QSize
 from PyQt6.QtWidgets import QApplication
 
 import adapter_status as data
-from ui import ip_tab, status_window
+from ui import ip_changer, ip_tab, status_window
 
 
 def status(kind=data.ETHERNET, name="Ethernet", dhcp=True, index=4, internet=False):
@@ -18,16 +18,12 @@ class Changer:
     def __init__(self):
         self.calls = []
 
-    def quick_set_static(self, name, values):
-        self.calls.append(("static", name, values))
-        return True
+    def show_ip_changer(self, name, beside):
+        self.calls.append(("show", name, beside))
 
     def quick_set_dhcp(self, name):
         self.calls.append(("dhcp", name))
         return True
-
-    def ip_presets(self):
-        return [{"name": "Cameras", "ip": "10.1.1.250", "mask": "255.255.0.0", "gateway": "", "dns1": "", "dns2": ""}]
 
 
 class CommandTests(unittest.TestCase):
@@ -58,7 +54,6 @@ class WindowTests(unittest.TestCase):
         self.assertIs(status_window.change_target([vpn, wifi, lan]), lan)
         self.assertIs(status_window.change_target([vpn, wifi]), wifi)
         self.assertIsNone(status_window.change_target([vpn]))
-        self.assertEqual(status_window.current_values(lan)["mask"], "255.255.255.0")
 
     def window(self, changer):
         settings = QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "test", "quick_ip")
@@ -80,35 +75,29 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(len(changer.calls), 1)
         self.assertIn("already", window.note.text())
 
-    def test_dialog_goes_beside_the_window(self):
-        window = self.window(Changer())
-        screen = window.screen().availableGeometry()
-        size = QSize(340, 300)
-        for x in (screen.right() - 340, screen.left() + 10, screen.left() + 400):  # right edge, left edge, middle
-            window.move(x, screen.top() + 20)
-            window.show()
-            spot = QRect(window.beside(size), size)
-            self.assertFalse(spot.intersects(window.frameGeometry()), x)
-            self.assertTrue(screen.contains(spot), x)
-        window.stop()
-        window.hide()
+    def test_static_opens_the_ip_window_beside_it(self):
+        changer = Changer()
+        window = self.window(changer)
+        window._show_snapshot(data.Snapshot([status(data.WIFI, "Wi-Fi", index=7), status(dhcp=False)]))
+        window._static_clicked()
+        self.assertEqual(changer.calls, [("show", "Ethernet", window)])
 
-    def test_dialog(self):
-        lan = status(dhcp=False)
-        dialog = status_window.StaticIpDialog(None, [lan, status(data.WIFI, "Wi-Fi", index=7)], lan,
-                                              Changer().ip_presets())
-        self.assertEqual(dialog.edits["ip"].text(), "192.168.1.20")  # static: starts from what it has
-        dialog.adapter_combo.setCurrentIndex(1)
-        self.assertEqual(dialog.edits["ip"].text(), "")  # on DHCP: starts empty
-        dialog._preset_chosen(1)
-        self.assertEqual(dialog.edits["mask"].text(), "255.255.0.0")
-        dialog.edits["ip"].setText("10.1.1.999")
-        dialog.accept()
-        self.assertIsNone(dialog.values)
-        self.assertTrue(dialog.error.isVisibleTo(dialog))
-        dialog.edits["ip"].setText("10.1.1.250")
-        dialog.accept()
-        self.assertEqual((dialog.adapter().name, dialog.values["ip"]), ("Wi-Fi", "10.1.1.250"))
+
+class PlacingTests(unittest.TestCase):
+    def test_beside_never_covers_the_window(self):
+        screen, size = QRect(0, 0, 1920, 1040), QSize(400, 420)
+        for x in (1920 - 340, 10, 700):  # right edge, left edge, middle
+            frame = QRect(x, 20, 330, 300)
+            spot = QRect(ip_changer.place_beside(frame, size, screen), size)
+            self.assertFalse(spot.intersects(frame), x)
+            self.assertTrue(screen.contains(spot), x)
+
+    def test_below_the_icon(self):
+        screen, size = QRect(0, 0, 1920, 1040), QSize(400, 420)
+        icon = QRect(1850, 40, 24, 22)
+        spot = ip_changer.place_below(icon, size, screen)
+        self.assertEqual((spot.x() + size.width() - 1, spot.y()), (icon.right(), icon.bottom() + 4))
+        self.assertTrue(screen.contains(QRect(ip_changer.place_below(QRect(5, 40, 24, 22), size, screen), size)))
 
 
 if __name__ == "__main__":

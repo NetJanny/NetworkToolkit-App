@@ -217,8 +217,17 @@ def _status(p):
         p.drawLine(QPointF(7.5, y), QPointF(12, y))
 
 
+def _adapter(p):
+    """A network socket (RJ45), for this PC's IP address."""
+    p.drawPolygon([QPointF(2, 3.5), QPointF(14, 3.5), QPointF(14, 11), QPointF(10.5, 11), QPointF(10.5, 13.5),
+                   QPointF(5.5, 13.5), QPointF(5.5, 11), QPointF(2, 11)])
+    for x in (5, 7, 9, 11):
+        p.drawLine(QPointF(x, 5.8), QPointF(x, 7.4))
+
+
 _SHAPES = {
     "status": _status,
+    "adapter": _adapter,
     "globe": _globe,
     "terminal": _terminal,
     "monitor": _pulse,

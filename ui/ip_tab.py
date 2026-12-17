@@ -16,10 +16,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
-    QVBoxLayout,
-    QWidget,
 )
 
 import app_paths
@@ -132,43 +129,35 @@ class IpTabMixin:
         def wheelEvent(self, event):
             event.ignore()
 
-    def _build_ip_tab(self):
-        outer_layout = QVBoxLayout()
-        outer_layout.setContentsMargins(12, 12, 12, 12)
-        self.ip_tab.setLayout(outer_layout)
+    def _build_ip_changer(self):
+        """The Change IP Address window (see ui/ip_changer.py), opened from the icon beside Network Status."""
+        from ui import theme
+        from ui.ip_changer import IpChangerWindow
 
-        inner_box = self._make_tab_inner_box(outer_layout)
-        root_layout = QHBoxLayout(inner_box)
-        root_layout.setContentsMargins(14, 14, 14, 14)
-        root_layout.setSpacing(12)
+        self.ip_changer = IpChangerWindow(self)
+        layout = self.ip_changer.body
 
-        left_widget = QWidget()
-        left_layout = QVBoxLayout(left_widget)
-
-        self.network_label = QLabel("Local Network: unknown")
-        self.network_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        left_layout.addWidget(self.network_label)
-
-        interface_layout = QHBoxLayout()
-        self.interface_combo = self.IpNoWheelComboBox()
-        self.interface_combo.currentIndexChanged.connect(self.on_interface_changed)
-        self.set_dhcp_button = QPushButton("Set DHCP")
-        self.set_dhcp_button.clicked.connect(self.set_interface_dhcp)
-        interface_layout.addWidget(self.interface_combo)
-        interface_layout.addWidget(self.set_dhcp_button)
+        self.network_label = QLabel("Local network: unknown")
+        self.network_label.setObjectName("mutedLabel")
+        self.network_label.setWordWrap(True)
+        layout.addWidget(self.network_label)
 
         form_layout = QFormLayout()
         form_layout.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        form_layout.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        form_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        form_layout.setHorizontalSpacing(12)
-        form_layout.addRow("Network Interface:", interface_layout)
+        form_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form_layout.setHorizontalSpacing(10)
+        form_layout.setVerticalSpacing(6)
+
+        self.interface_combo = self.IpNoWheelComboBox()
+        self.interface_combo.currentIndexChanged.connect(self.on_interface_changed)
+        form_layout.addRow("Adapter:", self.interface_combo)
 
         preset_layout = QHBoxLayout()
+        preset_layout.setSpacing(6)
         self.preset_combo = self.IpNoWheelComboBox()
         self.preset_combo.setToolTip("Fills in the boxes below. Nothing changes until you apply.")
         self.preset_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.preset_combo.setMinimumContentsLength(20)
+        self.preset_combo.setMinimumContentsLength(12)
         self.preset_combo.activated.connect(self._on_preset_chosen)
         self.save_preset_button = QPushButton("Save…")
         self.save_preset_button.setToolTip("Save the settings in the boxes below as a preset")
@@ -182,76 +171,93 @@ class IpTabMixin:
         form_layout.addRow("Preset:", preset_layout)
 
         self.ip_edit = QLineEdit()
-        self.ip_edit.setPlaceholderText("e.g., 192.168.1.100")
-        form_layout.addRow("IP Address:", self.ip_edit)
-
+        self.ip_edit.setPlaceholderText("e.g. 192.168.1.100")
         self.mask_edit = QLineEdit()
-        self.mask_edit.setPlaceholderText("e.g., 255.255.255.0")
-        form_layout.addRow("Subnet Mask:", self.mask_edit)
-
+        self.mask_edit.setPlaceholderText("255.255.255.0 or 24")
         self.gateway_edit = QLineEdit()
-        self.gateway_edit.setPlaceholderText("e.g., 192.168.1.1")
-        form_layout.addRow("Default Gateway:", self.gateway_edit)
-
+        self.gateway_edit.setPlaceholderText("Optional, e.g. 192.168.1.1")
         self.dns1_edit = QLineEdit()
-        self.dns1_edit.setPlaceholderText("e.g., 1.1.1.1")
-        form_layout.addRow("DNS Server 1:", self.dns1_edit)
-
+        self.dns1_edit.setPlaceholderText("Optional, e.g. 1.1.1.1")
         self.dns2_edit = QLineEdit()
-        self.dns2_edit.setPlaceholderText("e.g., 8.8.8.8")
-        form_layout.addRow("DNS Server 2:", self.dns2_edit)
+        self.dns2_edit.setPlaceholderText("Optional, e.g. 8.8.8.8")
+        for label, edit in (("IP address:", self.ip_edit), ("Subnet mask:", self.mask_edit),
+                            ("Gateway:", self.gateway_edit), ("DNS server:", self.dns1_edit),
+                            ("Second DNS:", self.dns2_edit)):
+            form_layout.addRow(label, edit)
+        layout.addLayout(form_layout)
 
         self._last_enter_apply = 0.0
         for field in (self.ip_edit, self.mask_edit, self.gateway_edit, self.dns1_edit, self.dns2_edit):
             field.returnPressed.connect(self._apply_from_enter)
             field.textChanged.connect(self._show_matching_preset)
-
-        for field in [
-            self.interface_combo,
-            self.preset_combo,
-            self.save_preset_button,
-            self.delete_preset_button,
-            self.ip_edit,
-            self.mask_edit,
-            self.gateway_edit,
-            self.dns1_edit,
-            self.dns2_edit,
-        ]:
-            field.setMinimumHeight(30)
-
-        left_layout.addLayout(form_layout)
         self._load_presets()
 
-        button_layout = QHBoxLayout()
-        self.refresh_button = QPushButton("Refresh Network")
-        self.refresh_button.clicked.connect(self.update_local_network)
-        self.apply_button = QPushButton("Apply IP Settings")
-        self.apply_button.clicked.connect(self.apply_ip_settings)
-        from ui import theme
+        self.ip_note = QLabel()  # what the last button did
+        self.ip_note.setWordWrap(True)
+        self.ip_note.setVisible(False)
+        layout.addWidget(self.ip_note)
 
+        button_layout = QHBoxLayout()
+        button_layout.setSpacing(6)
+        self.refresh_button = QPushButton("Refresh")
+        self.refresh_button.setToolTip("Read the adapters' settings again (the other tabs' adapter lists too)")
+        self.refresh_button.clicked.connect(self.update_local_network)
+        self.set_dhcp_button = QPushButton("Set DHCP")
+        self.set_dhcp_button.setToolTip("Get this adapter's address automatically again")
+        self.set_dhcp_button.clicked.connect(self.set_interface_dhcp)
+        self.apply_button = QPushButton("Apply Static IP")
+        self.apply_button.clicked.connect(self.apply_ip_settings)
         theme.mark_primary(self.apply_button)
         button_layout.addWidget(self.refresh_button)
-        button_layout.addWidget(self.apply_button)
         button_layout.addStretch(1)
-        self.set_dhcp_button.setMinimumHeight(30)
-        self.refresh_button.setMinimumHeight(30)
-        self.apply_button.setMinimumHeight(30)
-        left_layout.addLayout(button_layout)
-        left_layout.addStretch(1)
+        button_layout.addWidget(self.set_dhcp_button)
+        button_layout.addWidget(self.apply_button)
+        layout.addLayout(button_layout)
 
-        right_widget = QWidget()
-        right_layout = QVBoxLayout(right_widget)
-        right_layout.addWidget(QLabel("All NIC Configuration"))
-        self.nic_info_box = QPlainTextEdit()
-        self.nic_info_box.setReadOnly(True)
-        self.nic_info_box.setFont(self.mono_font)
-        self.nic_info_box.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        right_layout.addWidget(self.nic_info_box)
-
-        root_layout.addWidget(left_widget, 1)
-        root_layout.addWidget(right_widget, 1)
+        for field in (self.interface_combo, self.preset_combo, self.save_preset_button, self.delete_preset_button,
+                      self.ip_edit, self.mask_edit, self.gateway_edit, self.dns1_edit, self.dns2_edit,
+                      self.refresh_button, self.set_dhcp_button, self.apply_button):
+            field.setMinimumHeight(30)
 
         QTimer.singleShot(0, self._async_update_local_network)
+
+    def _ip_say(self, text, role="muted"):
+        from ui import theme
+
+        self.ip_note.setText(text)
+        self.ip_note.setStyleSheet(f"color: {theme.colors()[role]};")
+        self.ip_note.setVisible(bool(text))
+
+    def _ip_mode_text(self):
+        """' · DHCP' or ' · static address' for the chosen adapter, from the last inventory."""
+        name = self._selected_interface_for_netsh()
+        mode = getattr(self, "_interface_dhcp_map", {}).get(name or "")
+        return {"DHCP": " · gets its address by DHCP", "Static": " · static address"}.get(mode, "")
+
+    def _show_network_label(self):
+        network = self.get_local_network(self.interface_combo.currentData())
+        self.network_label.setText(f"Local network: {network if network else 'unable to determine'}"
+                                   f"{self._ip_mode_text()}")
+
+    def show_ip_changer(self, adapter_name=None, beside=None):
+        """Opens the window: with `adapter_name` chosen if given, next to the window `beside` if given (else
+        below the icon)."""
+        if adapter_name:
+            for index in range(self.interface_combo.count()):
+                iface = self.interface_combo.itemData(index)
+                name = iface and (self._interface_id_to_name.get(iface) or self._friendly_interface_name(iface))
+                if name == adapter_name:
+                    self.interface_combo.setCurrentIndex(index)
+                    break
+        self.on_interface_changed(None)  # the boxes show the adapter's settings now, not a half-typed old form
+        self._ip_say("")
+        if beside is not None:
+            self.ip_changer.present_beside(beside)
+        else:
+            self.ip_changer.present_below(self.ip_button)
+        self.ip_button.blockSignals(True)
+        self.ip_button.setChecked(True)
+        self.ip_button.blockSignals(False)
 
     def _async_update_local_network(self):
         """Load interface data in a background thread so the UI stays responsive."""
@@ -267,23 +273,18 @@ class IpTabMixin:
 
         if hasattr(self, "refresh_button"):
             self.refresh_button.setEnabled(False)
-            self.refresh_button.setText("Refreshing...")
+            self.refresh_button.setText("Refreshing…")
         if hasattr(self, "interface_combo"):
             self.interface_combo.blockSignals(True)
             self.interface_combo.clear()
             self.interface_combo.addItem("Loading interfaces...", None)
             self.interface_combo.blockSignals(False)
         if hasattr(self, "network_label"):
-            self.network_label.setText("Local Network: loading...")
-        if hasattr(self, "nic_info_box"):
-            self.nic_info_box.setPlainText("Loading NIC details...")
+            self.network_label.setText("Local network: loading…")
 
         def _apply_ui():
             self.refresh_interface_list(skip_reload=True)
-            network = self.get_local_network(self.interface_combo.currentData())
-            self.network_label.setText(
-                f"Local Network: {network if network else 'unable to determine'}"
-            )
+            self._show_network_label()
             settings = self.get_current_ip_settings(self.interface_combo.currentData())
             self.ip_edit.setText(settings.get("ip", ""))
             self.mask_edit.setText(settings.get("mask", ""))
@@ -296,10 +297,9 @@ class IpTabMixin:
             self._refresh_unifi_interface_list()
             if hasattr(self, "prefill_tools_network_defaults"):
                 self.prefill_tools_network_defaults()
-            self._async_refresh_nic_info_box()
             if hasattr(self, "refresh_button"):
                 self.refresh_button.setEnabled(True)
-                self.refresh_button.setText("Refresh Network")
+                self.refresh_button.setText("Refresh")
             if hasattr(self, "_show_network_ready_message"):
                 self._show_network_ready_message()
             elif hasattr(self, "status_bar"):
@@ -308,7 +308,7 @@ class IpTabMixin:
         def _apply_error(error_message):
             if hasattr(self, "refresh_button"):
                 self.refresh_button.setEnabled(True)
-                self.refresh_button.setText("Refresh Network")
+                self.refresh_button.setText("Refresh")
             if hasattr(self, "status_bar"):
                 self.status_bar.showMessage(f"Network refresh failed: {error_message}", 5000)
             if hasattr(self, "interface_combo") and self.interface_combo.count() == 0:
@@ -343,79 +343,6 @@ class IpTabMixin:
         # aborts the app) once Qt has destroyed the object. Replacing the reference on
         # the next refresh frees the finished thread safely.
         self._iface_load_thread.start()
-
-    def _build_nic_info_text(self):
-        rows = []
-        gateways = self._safe_netifaces_gateways().get(netifaces.AF_INET, [])
-        windows_inventory = getattr(self, "_windows_interface_inventory", {})
-        if windows_inventory:
-            for iface, iface_data in sorted(windows_inventory.items(), key=lambda row: row[0].lower()):
-                ip_value = iface_data.get("ip", "---")
-                if not self._is_interface_usable(iface, ip_value):
-                    continue
-                mask_value = self._prefix_length_to_netmask(iface_data.get("prefix_length")) or "---"
-                gw_value = iface_data.get("gateway", "") or "---"
-                iface_display_name = self._friendly_interface_name(iface)
-                ip_mode = self._get_ip_mode_for_interface(iface_display_name)
-                dns_servers = iface_data.get("dns")
-                if dns_servers is None:
-                    dns_servers = self._get_dns_servers_for_interface(iface_display_name)
-                dns_value = ", ".join(dns_servers) if dns_servers else "---"
-                rows.append((iface_display_name, ip_mode, ip_value, mask_value, gw_value, dns_value))
-        else:
-            for iface in netifaces.interfaces():
-                addrs = self._safe_ifaddresses(iface)
-                ipv4 = addrs.get(netifaces.AF_INET, [{}])[0]
-                ip_value = ipv4.get("addr", "---")
-                if not self._is_interface_usable(iface, ip_value):
-                    continue
-                mask_value = ipv4.get("netmask", "---")
-                gw_value = "---"
-                iface_display_name = self._friendly_interface_name(iface)
-                ip_mode = self._get_ip_mode_for_interface(iface_display_name)
-                for gw, gw_iface, _is_default in gateways:
-                    if gw_iface == iface:
-                        gw_value = gw
-                        break
-                dns_servers = self._get_dns_servers_for_interface(iface_display_name)
-                dns_value = ", ".join(dns_servers) if dns_servers else "---"
-                rows.append((iface_display_name, ip_mode, ip_value, mask_value, gw_value, dns_value))
-
-        if not rows:
-            return "<no interfaces>"
-
-        lines = []
-        for iface_name, ip_mode, ip_value, mask_value, gw_value, dns_value in rows:
-            lines.append("|--------------------------------------------------------------")
-            lines.append("")
-            lines.append(f"Interface Name: {iface_name}")
-            lines.append("")
-            lines.append(f"IP Mode:        {ip_mode}")
-            lines.append(f"IP Address:     {ip_value}")
-            lines.append(f"Subnet Mask:    {mask_value}")
-            lines.append(f"Gateway:        {gw_value}")
-            lines.append(f"DNS Servers:    {dns_value}")
-            lines.append("")
-        lines.append("|--------------------------------------------------------------")
-        return "\n".join(lines)
-
-    def _async_refresh_nic_info_box(self):
-        existing_thread = getattr(self, "_nic_info_thread", None)
-        if existing_thread and existing_thread.isRunning():
-            return
-
-        outer_self = self
-
-        class _NicInfoThread(QThread):
-            done = pyqtSignal(str)
-
-            def run(self):
-                text = outer_self._build_nic_info_text()
-                self.done.emit(text)
-
-        self._nic_info_thread = _NicInfoThread()
-        self._nic_info_thread.done.connect(lambda text: self.nic_info_box.setPlainText(text))
-        self._nic_info_thread.start()
 
     def _get_dns_servers_for_interface(self, iface_name):
         dns_values = []
@@ -640,11 +567,6 @@ class IpTabMixin:
 
         return iface_alias
 
-    def _refresh_nic_info_box(self):
-        if not hasattr(self, "nic_info_box"):
-            return
-        self.nic_info_box.setPlainText(self._build_nic_info_text())
-
     def update_local_network(self):
         self._async_update_local_network()
 
@@ -773,8 +695,7 @@ class IpTabMixin:
             self.gateway_edit.setText(settings.get("gateway", ""))
             self.dns1_edit.setText(settings.get("dns1", ""))
             self.dns2_edit.setText(settings.get("dns2", ""))
-            network = self.get_local_network(self.interface_combo.currentData())
-            self.network_label.setText(f"Local Network: {network if network else 'unable to determine'}")
+            self._show_network_label()
             if hasattr(self, "prefill_tools_network_defaults"):
                 self.prefill_tools_network_defaults()
 
@@ -929,7 +850,7 @@ class IpTabMixin:
             edit.blockSignals(False)
         self._show_matching_preset()
         self.ip_edit.setFocus()
-        self.status_bar.showMessage(f"{preset['name']} loaded. Press Enter or Apply IP Settings to use it.", 6000)
+        self.status_bar.showMessage(f"{preset['name']} loaded. Press Enter or Apply Static IP to use it.", 6000)
 
     def _save_presets(self):
         if not app_paths.save_json(app_paths.IP_PRESETS_PATH, self._presets):
@@ -1001,8 +922,9 @@ class IpTabMixin:
         if not iface_name:
             QMessageBox.warning(self, "Interface Not Found", "Please choose a network interface first.")
             return
-        if self._launch_elevated_commands(static_commands(iface_name, values), "Apply IP Settings"):
+        if self._launch_elevated_commands(static_commands(iface_name, values), "Static IP"):
             self.status_bar.showMessage("Approve UAC to apply IP settings.", 4500)
+            self._ip_say(f"Setting {iface_name} to {values['ip']}: approve the administrator prompt.")
             self._schedule_ip_tab_refresh()
 
     def set_interface_dhcp(self):
@@ -1013,6 +935,7 @@ class IpTabMixin:
 
         if self._launch_elevated_commands(dhcp_commands(iface_name), "Set DHCP"):
             self.status_bar.showMessage("Approve UAC to switch interface to DHCP.", 4500)
+            self._ip_say(f"Setting {iface_name} to DHCP: approve the administrator prompt.")
             self._schedule_ip_tab_refresh()
 
     # -- quick changes from the Network Status window -----------------------------
@@ -1029,9 +952,6 @@ class IpTabMixin:
             self._schedule_ip_tab_refresh()
             return True
         return False
-
-    def ip_presets(self):
-        return list(getattr(self, "_presets", []))
 
     def _launch_elevated_commands(self, commands, title):
         """Returns the process showing the admin prompt (it ends with an error if refused), or False."""

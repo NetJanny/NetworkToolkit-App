@@ -365,7 +365,7 @@ class GridTable(QWidget):
         self.copy_button.setToolTip("Copy every result as plain text")
         self.copy_button.setEnabled(False)
         self.copy_button.clicked.connect(self.copy_all)
-        top = QHBoxLayout()
+        top = self._top = QHBoxLayout()
         top.addWidget(self.message_label, 1)
         top.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(top)
@@ -387,6 +387,10 @@ class GridTable(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.cellClicked.connect(self._copy_cell)
         layout.addWidget(self.table, 1)
+
+    def add_control(self, widget):
+        """Puts a widget (a filter, say) beside Copy All."""
+        self._top.insertWidget(self._top.indexOf(self.copy_button), widget, 0, Qt.AlignmentFlag.AlignTop)
 
     def set_message(self, text, color=None):
         self._message_color = color

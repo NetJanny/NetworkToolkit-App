@@ -56,6 +56,8 @@ def _add(info, key, value):
         info[key] += ", " + value
 
 
+# CDP capability bits: (bit, name). Cisco access points say Trans-Bridge, which isn't a switch.
+_CDP_CAPABILITIES = ((0, "Router"), (1, "Bridge"), (3, "Switch"), (4, "Host"), (7, "Phone"))
 _LLDP_CAPABILITIES = {1: "Repeater", 2: "Switch", 3: "Wi-Fi AP", 4: "Router", 5: "Phone", 6: "Cable modem", 7: "Station"}
 # dot3MauType values for the copper links worth naming.
 _MAU_TYPES = {10: "10 Mbps half duplex", 11: "10 Mbps full duplex", 15: "100 Mbps half duplex",
@@ -164,6 +166,9 @@ def parse_cdp(payload):
                 _add(info, "Management IP", address)
         elif kind == 0x0003:
             info["Port"] = _text(data)
+        elif kind == 0x0004 and len(data) >= 4:
+            bits = struct.unpack("!I", data[:4])[0]
+            _add(info, "Device type", " / ".join(name for bit, name in _CDP_CAPABILITIES if bits & (1 << bit)))
         elif kind == 0x0005:
             info["Description"] = " ".join(_text(data).split())
         elif kind == 0x0006:

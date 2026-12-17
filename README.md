@@ -17,6 +17,7 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   **Default password** is tried first, once per camera. Passwords and pictures are forgotten when the app closes.
 - **UniFi**: finds UniFi access points and other Ubiquiti devices, and registers new ones with your controller.
   Tick several and press **Adopt** to do them together. Can also check a device's controller connection and restart it.
+  Names and models that Live Network hears devices announce (LLDP, UniFi discovery) fill in what a search can't get
 - **Network Tools**
   - Connection Check: tests link, address, router, DNS, internet and VPN in turn, and says where it breaks
   - DHCP Server Finder: every DHCP server on the network and what it hands out, without changing this PC's address.
@@ -50,12 +51,14 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
     hears every frame on a channel (or hops between channels): each access point's clients and airtime, the networks
     devices look for, retries, damaged frames, slow rates, deauthentication attacks, failed joins and hidden network
     names. Saves the frames as a .pcap for Wireshark
-- **IP Settings**: change the IP settings of a network adapter, with saved presets.
+  - A signal filter hides access points weaker than a chosen dBm
+- **Change IP Address** (the socket icon at the right of the tabs): a small window to give an adapter a static
+  address, with saved presets, or set it back to DHCP. Shows the adapter's network and whether it is on DHCP.
 - **Network Status** (the icon at the right of the tabs): a small window that stays above all others and shows
   the Ethernet, Wi-Fi and VPN connections in use, live: IP address, gateway ping, internet, time connected and traffic.
   For Wi-Fi also the network, signal and access point; for a VPN whether it carries all traffic. Reopens with the app.
   **Static** and **DHCP** beside the pin change the Ethernet adapter (or Wi-Fi, without Ethernet) quickly: the one in
-  use is highlighted. Static asks for the address, or takes one of the IP Settings presets
+  use is highlighted. Static opens Change IP Address beside it, with that adapter chosen
 
 - **Settings**: theme, scan speed and ports (with presets for jobs such as CCTV, and your own port names), and:
   - Site Report: company name, logo, heading colour, footer, page size and orientation, date format, file name
@@ -69,7 +72,7 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   - Clean up and reset: clear the speed test history, forget saved UniFi devices, delete downloaded tools, reset the
     window and columns, or reset every setting
 
-Point at a **?** icon to see what a tab or tool does. **F1** to **F8** switch tabs.
+Point at a **?** icon to see what a tab or tool does. **F1** to **F7** switch tabs. A spinner on a tab shows something is still running there.
 
 On first start a short tour explains each tab. It can be skipped, and run again from **Settings > Help**.
 
@@ -207,7 +210,7 @@ Everything the app saves is in `%LOCALAPPDATA%\NetworkToolkit`:
 | `settings.ini` | App settings |
 | `hostcache.json` | Known hostnames, models and device notes |
 | `web_links.json` | Web links: `category`, `name`, `url`, `description` |
-| `ip_presets.json` | IP Settings presets |
+| `ip_presets.json` | Change IP Address presets |
 | `speedtest_history.json` | Speed test results and notes |
 | `unifi_devices.json` | Names, models and firmware of UniFi devices, by MAC address |
 | `link_icons\` | Cached website icons |

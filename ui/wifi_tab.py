@@ -17,6 +17,7 @@ from PyQt6.QtCore import QEvent, QStandardPaths, Qt, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (
     QFileDialog,
+    QSpinBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -209,6 +210,19 @@ class WifiTab(RunTool):
             self.graphs.addWidget(page)
 
         self.access_points = GridTable(mono_font, [])
+        self.signal_filter = QSpinBox()
+        self.signal_filter.setRange(-100, -30)
+        self.signal_filter.setSingleStep(5)
+        self.signal_filter.setValue(-100)
+        self.signal_filter.setSuffix(" dBm")
+        self.signal_filter.setPrefix("Down to ")
+        self.signal_filter.setSpecialValueText("All signals")  # at -100
+        self.signal_filter.setToolTip("Hide access points weaker than this. -67 dBm is about the weakest that "
+                                      "is good for calls and video; -80 dBm is barely usable.")
+        self.signal_filter.setMinimumHeight(28)
+        self.signal_filter.setFixedWidth(150)
+        self.signal_filter.valueChanged.connect(lambda _value: self._fill_tables())
+        self.access_points.add_control(self.signal_filter)
         self.networks = GridTable(mono_font, ["Network", "Access points", "Bands", "Best signal", "Security",
                                               "Makers"])
         self.channels = GridTable(mono_font, ["Band", "Channel", "Access points", "Strongest", "Busy",
@@ -473,17 +487,29 @@ class WifiTab(RunTool):
         else:
             self._fill_normal(snapshot, current)
 
+    def _strong_enough(self, rssi):
+        cutoff = self.signal_filter.value()
+        return cutoff <= self.signal_filter.minimum() or (rssi is not None and rssi >= cutoff)
+
+    def _shown_text(self, shown, total, what):
+        if shown == total:
+            return f"{total} {what}"
+        return f"{shown} of {total} {what} (weaker than {self.signal_filter.value()} dBm hidden)"
+
     def _fill_normal(self, snapshot, current):
         connected = snapshot.connection.bssid if snapshot.connection else ""
         if current is self.access_points:
+            shown = [ap for ap in snapshot.access_points if self._strong_enough(ap.rssi) or ap.bssid == connected]
             self.access_points.set_rows([(
                 ("▸ " if ap.bssid == connected else "") + _short(ap.ssid if not ap.hidden else "(hidden)", 28),
                 f"{ap.rssi} dBm", ap.band, str(ap.channel), str(ap.width),
                 "" if ap.clients is None else str(ap.clients), "" if ap.busy is None else f"{ap.busy}%",
                 ap.standard, ap.security, " ".join(ap.features), _short(ap.vendor, 20), ap.bssid,
                 ap.first_seen.strftime("%H:%M:%S"),
-            ) for ap in snapshot.access_points])
-            self.access_points.set_message(f"{len(snapshot.access_points)} access points in range, strongest first. "
+            ) for ap in shown])
+            counted = self._shown_text(len(shown), len(snapshot.access_points), "access points")
+            self.access_points.set_message(f"{counted}"
+                                           " in range, strongest first. "
                                            "▸ marks the one this PC is joined to. Clients and Busy come from the "
                                            "access point's own BSS Load, where it sends one.")
         elif current is self.networks:
@@ -507,15 +533,17 @@ class WifiTab(RunTool):
     def _fill_air(self, snapshot, current):
         now = time.monotonic()
         if current is self.access_points:
+            shown = [radio for radio in snapshot.radios if self._strong_enough(radio.rssi)]
             self.access_points.set_rows([(
                 _short(radio.ssid or ("(hidden)" if radio.hidden else ""), 28), _signal(radio.rssi),
                 str(radio.channel or ""), radio.security, str(len(radio.clients)), f"{radio.share:.0f}%",
                 f"{100 * radio.retries / radio.frames:.0f}%" if radio.frames else "", str(radio.beacons),
                 bytes_text(radio.data_bytes) if radio.data_bytes else "", " ".join(radio.features),
                 _short(radio.vendor, 20), radio.bssid,
-            ) for radio in snapshot.radios])
-            self.access_points.set_message(f"{len(snapshot.radios)} access points heard on this channel, strongest "
-                                           "first. Airtime is their share of the last second.")
+            ) for radio in shown])
+            self.access_points.set_message(f"{self._shown_text(len(shown), len(snapshot.radios), 'access points')} "
+                                           "heard on this channel, strongest first. Airtime is their share of the "
+                                           "last second.")
         elif current is self.networks:
             groups = {}
             for radio in snapshot.radios:
@@ -545,8 +573,9 @@ class WifiTab(RunTool):
                     _ago(datetime.fromtimestamp(time.time() - (now - station.last_seen)), datetime.now()),
                 ))
             self.clients.set_rows(rows)
-            self.clients.set_message(f"{len(snapshot.stations)} device{'' if len(snapshot.stations) == 1 else 's'} heard, busiest first. 'Looking for' lists the "
-                                     "networks a device asks for by name.")
+            count = len(snapshot.stations)
+            self.clients.set_message(f"{count} device{'' if count == 1 else 's'} heard, busiest first. "
+                                     "'Looking for' lists the networks a device asks for by name.")
 
     def _show_events(self):
         self.event_table.set_rows([(event.when.strftime("%H:%M:%S"), event.text) for event in reversed(self.events)])

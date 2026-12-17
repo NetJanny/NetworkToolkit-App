@@ -49,12 +49,6 @@ deauthentication attacks, failed joins (often a wrong password) and hidden netwo
 between them (this uses WlanHelper.exe, which comes with Npcap), and run the app as administrator if it won't start.
 <b>Save Capture</b> saves the frames as a .pcap file for Wireshark.</p>"""
 
-IP_SETTINGS = """<b>IP Settings</b>
-<p>Changes this PC's own IP address, for example to reach a device on another subnet.</p>
-<p><b>To use it:</b> choose a network interface, fill in the boxes or pick a preset, then press
-<b>Apply IP Settings</b>.</p>
-<p><b>Set DHCP</b> goes back to getting an address automatically.</p>"""
-
 SETTINGS = """<b>Settings</b>
 <p>How the app looks, how it scans, the site report, diagnostics and updates. Changes are saved straight away.</p>
 <p>Timeouts, test servers and Traffic Watch alarm levels are under <b>Advanced</b>. If something goes wrong, turn up
@@ -88,17 +82,16 @@ loops, broadcast storms, Spanning Tree, DHCP servers, IP conflicts and the route
 point and channel in range, roaming and problems as they happen.</p>
 <p>With an adapter that supports <b>monitor mode</b>, it hears every frame on a channel: clients, retries, airtime and
 deauthentication attacks.</p>"""),
-    ("IP Settings", "IP Settings", """<p>Changes this PC's own IP address, for example to reach a device on another
-subnet. Save the addresses you use often as presets.</p>
-<p><b>Set DHCP</b> goes back to getting an address automatically.</p>"""),
     ("Settings", "Settings", """<p>The theme, scanning options, the site report's look, diagnostics and updates.
 Changes are saved straight away.</p>
-<p>The <b>?</b> at the top right explains whichever tab you're on, and <b>F1</b> to <b>F8</b> switch tabs. You can run
+<p>The <b>?</b> at the top right explains whichever tab you're on, and <b>F1</b> to <b>F7</b> switch tabs. The icons beside it open
+<b>Network Status</b>, a small window showing this PC's connections live, and <b>Change IP Address</b>, for a static
+address or DHCP. You can run
 this tour again from here, under <b>Help</b>.</p>"""),
 )
 
 # Added to the help of every tab.
-TAB_KEYS = "<p>Press <b>F1</b> to <b>F8</b> to switch tabs.</p>"
+TAB_KEYS = "<p>Press <b>F1</b> to <b>F7</b> to switch tabs.</p>"
 
 # Cards on the Network Tools tab, by the key used there.
 TOOLS = {

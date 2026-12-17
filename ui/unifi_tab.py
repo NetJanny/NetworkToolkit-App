@@ -423,6 +423,31 @@ class UnifiTabMixin:
         ProgressDialog(self, title, devices, job, self._unifi_local_ip, heading="Device").exec()
         self._apply_unifi_info(learnt)
 
+    def _learn_unifi_device(self, mac, name, model, kind=""):
+        """What Live Network heard a device say about itself (LLDP, UniFi discovery): remembered for UniFi
+        devices, and filled in on this tab's list where its own search left gaps."""
+        from cctv.models import normalize_mac
+
+        mac = normalize_mac(mac)
+        if not mac or not (name or model):
+            return
+        if not (kind.startswith("UniFi") or "ubiquiti" in (self._vendor_of(mac) or "").lower()):
+            return
+        entry = self._unifi_memory.entries.get(mac)
+        entry = dict(entry) if isinstance(entry, dict) else {}
+        changed = False
+        for key, value in (("name", name), ("model", model)):
+            if value and entry.get(key) != value:
+                entry[key], changed = value, True
+        if not changed:
+            return
+        entry["date"] = f"what Live Network heard it announce on {date.today().isoformat()}"
+        self._unifi_memory.entries[mac] = entry
+        save_json(UNIFI_DEVICES_PATH, self._unifi_memory.entries)
+        device = next((d for d in self._unifi_devices.values() if d.mac == mac), None)
+        if device is not None and (not device.name or not device.model):
+            self._on_unifi_device(device)  # fills in the gaps from memory
+
     def _apply_unifi_info(self, learnt):
         for uid, (info, state) in learnt.items():
             device = self._unifi_devices[uid]

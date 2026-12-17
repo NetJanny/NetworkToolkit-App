@@ -128,6 +128,10 @@ def service(packet):
             return "ICMPv6"
         return IP_PROTOCOLS.get(packet.protocol, f"IP protocol {packet.protocol}")
     if packet.ethertype < 0x0600:
+        if packet.body[:8] == b"\xaa\xaa\x03\x00\x00\x0c\x20\x00":
+            return "CDP"
+        if packet.body[:3] == b"\x42\x42\x03":
+            return "Spanning Tree"
         return "802.3 / LLC"
     return ETHERTYPES.get(packet.ethertype, f"EtherType 0x{packet.ethertype:04X}")
 
@@ -239,6 +243,44 @@ class InsightSnapshot:
     router_macs: list  # MACs seen answering for the router's address, first first
     conflicts: dict  # IP -> MACs, current
     findings: list  # traffic_watch.Finding
+
+
+# What a device is, from the name, model and description it announces. First match wins.
+_ROLE_TEXT = (
+    ("Access point", r"^(UAP|U6|U7|UAL|UAE|UACC|UK-ULTRA|UWB)|\bUAP-|UNIFI AP|ACCESS POINT|\bAIR-C?AP|\bC9\d{2}0AXI|"
+                     r"\bAP\d{3}|\bAP-\d{3}|\bEAP\d{3}|\bWAP\d{3}|RUCKUS R\d|\bMR\d{2}\b|CAP\s?AC|\bOMADA EAP"),
+    ("Gateway", r"^(UDM|UXG|USG|UCG|UDR|UDW|UX\b|EFG)|\bDREAM (MACHINE|ROUTER)|GATEWAY|FORTIGATE|SONICWALL|"
+                r"MIKROTIK|DRAYTEK|VIGOR|PFSENSE|\bISR\d"),
+    ("IP phone", r"PHONE|YEALINK|POLYCOM|GRANDSTREAM|\bSNOM|AVAYA|\bCP-\d{4}|\bSIP-T"),
+    ("NVR", r"^UNVR|\bNVR\b"),
+    ("Camera", r"^UVC|CAMERA"),
+    ("Controller", r"^UCK|CLOUD ?KEY"),
+)
+_SWITCH_TEXT = (r"^(USW|US-\d|US\d|USL|USM)|SWITCH|CATALYST|\bWS-C\d|\bC9[23]00|PROCURVE|\bGS\d{3}|\bTL-SG|"
+                r"\bDGS-|\bEX\d{4}|\bPFS\d|^NSW|\bSG\d{3}|\bCBS\d{3}")
+# LLDP / CDP capabilities, in the order they decide: an access point also bridges, a gateway also switches.
+_ROLE_CAPABILITIES = (("Wi-Fi AP", "Access point"), ("Phone", "IP phone"), ("Switch", "Switch"),
+                      ("Router", "Router"), ("Bridge", "Switch"), ("Repeater", "Repeater"), ("Station", "Device"),
+                      ("Host", "Device"))
+# Kinds a better-informed one may replace.
+_GENERIC_KINDS = ("", "UniFi", "Switch", "Network device", "IPv6 router", "Device", "Router")
+
+
+def device_role(name="", model="", description="", capabilities=""):
+    """"Access point", "Switch", "Gateway", "IP phone"… from what a device says about itself, or ""."""
+    import re
+
+    texts = [text.upper() for text in (model, name, description) if text]
+    for role, pattern in _ROLE_TEXT:
+        if any(re.search(pattern, text) for text in texts):
+            return role
+    have = [part.strip() for part in capabilities.replace(",", "/").split("/")]
+    for capability, role in _ROLE_CAPABILITIES:
+        if capability in have:
+            return role
+    if any(re.search(_SWITCH_TEXT, text) for text in texts):
+        return "Switch"
+    return ""
 
 
 class Insight:
@@ -397,7 +439,8 @@ class Insight:
         """What the frame says about its sender and the network."""
         if packet.ethertype == 0x0806:
             self._arp(packet)
-        elif packet.ethertype == 0x88CC or packet.body[2:10] == b"\xaa\xaa\x03\x00\x00\x0c\x20\x00":
+        elif packet.ethertype == 0x88CC or (packet.ethertype <= 1500  # 802.3 length, then the CDP header
+                                            and packet.body[:8] == b"\xaa\xaa\x03\x00\x00\x0c\x20\x00"):
             self._neighbour(raw, device)
         elif packet.ipv6:
             if packet.protocol == 58 and packet.payload[:1] == b"\x86":
@@ -569,8 +612,18 @@ class Insight:
 
         found = parse_reply(payload, packet.ip_source)
         if found is not None:
-            self._set(device, name=found.name, model=found.model, kind="UniFi",
+            role = device_role(model=found.model)
+            self._set(device, name=found.name, model=found.model,
                       detail=f"firmware {found.firmware}" if found.firmware else "")
+            self._better_kind(device, f"UniFi {role.lower()}" if role else "UniFi")
+
+    def _better_kind(self, device, kind):
+        """Replaces a vague kind (or none) with this one."""
+        if device is None or not kind:
+            return
+        # Vague, or the same thing said with less (Access point -> UniFi access point)
+        if device.kind in _GENERIC_KINDS or kind.lower().endswith(" " + device.kind.lower()):
+            device.kind = kind
 
     def _neighbour(self, raw, device):
         from lldp_discovery import parse_frame
@@ -579,13 +632,30 @@ class Insight:
         if found is None:
             return
         protocol, mac, info = found
+        role = device_role(info.get("Device name", ""), info.get("Model", ""), info.get("Description", ""),
+                           info.get("Device type", "")) or "Network device"
+        info = dict(info, Role=role)
+        first = info.get("Description", "").split(",")[0].strip()
+        looks_like_model = " " not in first and len(first) <= 24 and any(c.isdigit() for c in first)
+        if not info.get("Model") and first and looks_like_model:
+            info["Model"] = first  # UniFi starts its description with the model: "U6-Lite, 6.6.55"
         is_new = mac not in self.neighbours
         self.neighbours[mac] = (protocol, info)
-        self._set(device, name=info.get("Device name", ""), model=info.get("Model", ""), kind="Switch")
+        self._set(device, name=info.get("Device name", ""), model=info.get("Model", ""))
+        if device is not None and device.kind == "UniFi" and role != "Network device":
+            device.kind = f"UniFi {role.lower()}"  # keep the brand UniFi discovery found
+        else:
+            self._better_kind(device, role)
         if is_new:
-            port = info.get("Port description") or info.get("Port", "")
-            self._event("muted", f"{protocol}: plugged into {info.get('Device name') or mac}"
-                                 f"{', port ' + port if port else ''}.", f"neighbour {mac}")
+            name = info.get("Device name") or mac
+            if role == "Switch":
+                port = info.get("Port description") or info.get("Port", "")
+                self._event("muted", f"{protocol}: switch {name}{', port ' + port if port else ''}.",
+                            f"neighbour {mac}")
+            else:
+                model = info.get("Model", "")
+                self._event("muted", f"{protocol}: {role.lower()} {name}{' (' + model + ')' if model else ''} "
+                                     "announced itself.", f"neighbour {mac}")
 
     # -- multicast and IPv6 ------------------------------------------------------------------------
 

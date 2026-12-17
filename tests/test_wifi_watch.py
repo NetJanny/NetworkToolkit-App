@@ -281,6 +281,20 @@ class TabTests(unittest.TestCase):
         tab.inner_tabs.setCurrentWidget(tab.clients)
         self.assertIn("monitor mode", tab.clients.message_label.text())
 
+    def test_signal_filter(self):
+        tab = self.tab()
+        tab._engine = wifi_watch.WifiWatch(lambda mac: "")
+        tab.on_item({"connection": connection(AP2, rssi=-75), "networks": [
+            network(AP1, rssi=-50), network(AP2, rssi=-75), network(ROGUE, "Cafe", rssi=-82)]})
+        self.assertEqual(len(tab.access_points.rows()), 3)
+        tab.signal_filter.setValue(-70)
+        names = [row[0] for row in tab.access_points.rows()]
+        self.assertEqual(names, ["Office", "▸ Office"])  # the one joined stays, however weak
+        self.assertIn("2 of 3 access points", tab.access_points.message_label.text())
+        tab.signal_filter.setValue(-100)
+        self.assertEqual(tab.signal_filter.text(), "All signals")
+        self.assertEqual(len(tab.access_points.rows()), 3)
+
     def test_monitor_mode(self):
         tab = self.tab()
         tab.mode_combo.setCurrentIndex(wifi_tab.MONITOR)

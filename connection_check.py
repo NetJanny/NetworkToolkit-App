@@ -247,7 +247,7 @@ def conclusion(steps):
         if state("IP address") == FAILED:
             if "DHCP" in by_name["IP address"].detail:
                 return FAILED, "This PC got no address from DHCP. Check the cable, the VLAN and the DHCP server."
-            return FAILED, "This PC has no usable IP address. Set one under IP Settings, or choose DHCP."
+            return FAILED, "This PC has no usable IP address. Set one with Change IP Address (top right), or choose DHCP."
         if state("VPN") == WARNING:
             return FAILED, "No internet through the VPN. Disconnect it and check again."
         if state("Gateway") == FAILED:

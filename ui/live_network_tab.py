@@ -150,9 +150,12 @@ def _scrolling_label():
 
 
 class LiveNetworkTab(RunTool):
-    def __init__(self, mono_font, show_message, get_adapters, get_vendor, get_names, get_gateways):
-        """get_names() -> {ip: name} from the last scan; get_gateways(adapter name) -> router IPs."""
+    def __init__(self, mono_font, show_message, get_adapters, get_vendor, get_names, get_gateways, on_learnt=None):
+        """get_names() -> {ip: name} from the last scan; get_gateways(adapter name) -> router IPs.
+        on_learnt(mac, name, model, kind): called when a device says what it is (name or model), once each."""
         super().__init__("Start Watching", show_message)
+        self._on_learnt = on_learnt
+        self._learnt = {}  # MAC -> (name, model) already passed on
         self._mono_font = mono_font
         self._get_vendor = get_vendor
         self._get_names = get_names
@@ -322,12 +325,25 @@ class LiveNetworkTab(RunTool):
             if value:
                 rows.append(f"<b>{escape(name)}:</b> {escape(value)}")
 
+        # Switches one by one, with the port and VLAN they report; everything else grouped by what it is.
+        others = {}
         for mac, (protocol, info) in insight.neighbours.items():
+            role = info.get("Role", "Switch")
+            name = info.get("Device name") or mac
+            if role != "Switch":
+                model = info.get("Model", "")
+                address = info.get("Management IP", "").split(",")[0].strip()
+                extra = ", ".join(part for part in (model, address) if part)
+                others.setdefault((role, protocol), []).append(f"{name} ({extra})" if extra else name)
+                continue
             port = info.get("Port description") or info.get("Port", "")
             vlan = info.get("Native VLAN") or info.get("VLANs", "")
             add(f"Switch ({protocol})", ", ".join(part for part in (
-                info.get("Device name") or mac, f"port {port}" if port else "", f"VLAN {vlan}" if vlan else "",
+                name, f"port {port}" if port else "", f"VLAN {vlan}" if vlan else "",
                 info.get("Management IP", "")) if part))
+        for (role, protocol), names in sorted(others.items()):
+            plural = role if len(names) == 1 else ("Switches" if role == "Switch" else role + "s")
+            add(f"{plural} ({protocol})", "; ".join(sorted(names)))
         if insight.router_macs:
             gateways = ", ".join(self._get_gateways(self._adapter.name)) if self._adapter else ""
             vendor = self._vendor(insight.router_macs[-1])
@@ -347,6 +363,26 @@ class LiveNetworkTab(RunTool):
             add("Between other devices", f"{bits_text(insight.foreign_bits)}, {rate_text(insight.foreign_frames)} "
                                          "frames a second")
         self.network.setText("<br>".join(rows) or "Nothing heard yet.")
+
+    def _pass_on(self, insight):
+        """Tells the rest of the app what devices said about themselves (the UniFi tab uses it)."""
+        if self._on_learnt is None:
+            return
+        learnt = [(device.mac, device.name, device.model, device.kind) for device in insight.devices
+                  if device.name or device.model]
+        # LLDP's chassis ID is the device's own MAC address, which may differ from the port that sent it.
+        for mac, (_protocol, info) in insight.neighbours.items():
+            chassis = info.get("Chassis ID", "")
+            if len(chassis) == 17 and chassis.count(":") == 5 and chassis.upper() != mac:
+                learnt.append((chassis.upper(), info.get("Device name", ""), info.get("Model", ""),
+                               info.get("Role", "")))
+        for mac, name, model, kind in learnt:
+            if self._learnt.get(mac) != (name, model):
+                self._learnt[mac] = (name, model)
+                try:
+                    self._on_learnt(mac, name, model, kind)
+                except Exception:
+                    log.exception("Passing on what %s said failed", mac)
 
     def _fill_tables(self):
         snapshot = self.latest
@@ -468,6 +504,7 @@ class LiveNetworkTab(RunTool):
         self.status.setText(" · ".join(parts))
         self._show_findings(snapshot)
         if insight is not None:
+            self._pass_on(insight)
             self._show_network(snapshot)
             self._fill_tables()
             if insight.events and self.inner_tabs.currentWidget() is not self.event_table:

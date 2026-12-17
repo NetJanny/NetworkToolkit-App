@@ -18,7 +18,9 @@ from ui.ip_tab import IpTabMixin
 from ui.net_scan_tab import NetScanTabMixin
 from ui.network_tools_tab import NetworkToolsTabMixin
 from ui.settings_tab import SettingsTabMixin
+from ui.ip_changer import IpButton
 from ui.status_window import NetworkStatusWindow, StatusButton
+from ui.tab_activity import TabActivity
 from ui.unifi_tab import UnifiTabMixin
 from scanner_workers import stop_all_threads
 from ui import help_text, theme, tutorial
@@ -145,6 +147,7 @@ class NetworkScannerApp(
                     pass
 
         self._close_cctv_views()
+        self.ip_changer.close()
         if self.status_window is not None:
             self.status_window.close()
 
@@ -218,8 +221,6 @@ class NetworkScannerApp(
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
 
-        self.ip_tab = QWidget()
-        self.ip_tab.setObjectName("tabPage")
         self.net_scan_tab = QWidget()
         self.net_scan_tab.setObjectName("tabPage")
         self.cctv_tab = QWidget()
@@ -242,7 +243,6 @@ class NetworkScannerApp(
         self.tabs.addTab(self.network_tools_tab, "Network Tools")
         self.tabs.addTab(self.live_network_page, "Live Network")
         self.tabs.addTab(self.wifi_page, "Wi-Fi")
-        self.tabs.addTab(self.ip_tab, "IP Settings")
         self.tabs.addTab(self.settings_tab, "Settings")
         self._tab_help = {
             self.net_scan_tab: help_text.NET_SCAN,
@@ -251,7 +251,6 @@ class NetworkScannerApp(
             self.network_tools_tab: help_text.NETWORK_TOOLS,
             self.live_network_page: help_text.LIVE_NETWORK,
             self.wifi_page: help_text.WIFI,
-            self.ip_tab: help_text.IP_SETTINGS,
             self.settings_tab: help_text.SETTINGS,
         }
         # At the top right: the Network Status window, and an icon that always explains the tab being shown.
@@ -263,6 +262,9 @@ class NetworkScannerApp(
         corner_layout.setContentsMargins(0, 4, 14, 4)
         corner_layout.setSpacing(6)
         corner_layout.addWidget(self.status_button)
+        self.ip_button = IpButton()
+        self.ip_button.toggled.connect(self._toggle_ip_changer)
+        corner_layout.addWidget(self.ip_button)
         corner_layout.addWidget(self.tab_help_icon)
         self.tabs.setCornerWidget(corner)
         self._update_tab_help()
@@ -274,12 +276,15 @@ class NetworkScannerApp(
             shortcut.activated.connect(lambda index=number - 1: self.tabs.setCurrentIndex(index))
             self.tabs.setTabToolTip(number - 1, f"F{number}")
 
-        self._build_ip_tab()
+        self._build_ip_changer()
+        self.ip_changer.closed.connect(lambda: self.ip_button.setChecked(False))
         self._build_net_scan_tab()
         self._build_cctv_tab()
         self._build_unifi_tab()
         self._build_network_tools_tab()
         self._build_settings_tab()
+        self.tab_activity = TabActivity(self.tabs, self._tab_activity,
+                                        {index: f"F{index + 1}" for index in range(self.tabs.count())})
 
         status_bar = self.statusBar()
         if status_bar is None:
@@ -300,6 +305,52 @@ class NetworkScannerApp(
         self.update_notice.setVisible(False)
         self.update_notice.clicked.connect(self._open_updates)
         self.status_bar.addPermanentWidget(self.update_notice)
+
+    def _tab_activity(self):
+        """{tab page: [what is running on it]}, for the spinners on the tabs."""
+        from PyQt6.QtCore import QProcess
+
+        from ui.tool_base import RunTool
+
+        def running(worker):
+            try:
+                return worker is not None and (worker.isRunning() if hasattr(worker, "isRunning") else True)
+            except RuntimeError:  # already deleted
+                return False
+
+        found = {}
+
+        def add(page, what, busy):
+            if busy:
+                found.setdefault(page, []).append(what)
+
+        add(self.net_scan_tab, "ARP scan", running(getattr(self, "arp_worker", None)))
+        add(self.net_scan_tab, "ping", running(getattr(self, "ping_worker", None)))
+        add(self.net_scan_tab, "port scan", running(getattr(self, "port_worker", None)))
+        add(self.net_scan_tab, "looking up names", running(getattr(self, "hostname_worker", None))
+            or running(getattr(self, "names_worker", None)))
+        add(self.cctv_tab, "finding cameras", self._cctv_worker is not None)
+        add(self.unifi_tab, "finding UniFi devices", self._unifi_worker is not None)
+        tools = self.network_tools_tab
+        names = {"ConnectionCheckTool": "connection check", "DhcpServerTool": "temporary DHCP server",
+                 "DhcpTool": "DHCP server finder", "DnsTool": "DNS lookup", "LineQualityTool": "line quality test",
+                 "SyslogTool": "syslog server", "TraceTool": "trace route"}
+        for tool in tools.findChildren(RunTool):
+            add(tools, names.get(type(tool).__name__, tool._button_text.lower()), tool.busy())
+        add(tools, "speed test", self.speedtest_tool.busy())
+        add(tools, "ping", running(getattr(self, "tools_ping_worker", None)))
+        process = self.constant_ping_process
+        add(tools, "constant ping", process is not None and process.state() != QProcess.ProcessState.NotRunning)
+        add(tools, "switch port finder", running(getattr(self, "tools_lldp_worker", None)))
+        add(self.live_network_page, "watching the network", self.live_network_tab.busy())
+        add(self.wifi_page, "watching Wi-Fi", self.wifi_tab.busy())
+        return found
+
+    def _toggle_ip_changer(self, on):
+        if on:
+            self.show_ip_changer()
+        elif self.ip_changer.isVisible():
+            self.ip_changer.close()
 
     def _toggle_status_window(self, on):
         if on:

@@ -553,7 +553,7 @@ class DhcpServerTool(RunTool):
                 self._fill_adapters()
                 self._on_ip_changed()
             else:
-                self.set_message("This PC's IP address wasn't put back. Try again, or use the IP Settings tab.", "error")
+                self.set_message("This PC's IP address wasn't put back. Try again, or use Change IP Address (top right).", "error")
 
     def _server_ended(self, error, stopped):
         text, color = ("Stopped.", "muted") if stopped else ("Stopped: the time is up.", "warning")

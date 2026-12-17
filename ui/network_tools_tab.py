@@ -216,7 +216,7 @@ class NetworkToolsTabMixin:
         # Live Network has a tab of its own; the site report still knows it as traffic_tool.
         self.live_network_tab = self.traffic_tool = LiveNetworkTab(
             self.mono_font, self._set_tools_message, lambda: self._connected_adapters(wireless=True),
-            self._vendor_of, lambda: dict(self._scanned_devices()), self._gateways_of,
+            self._vendor_of, lambda: dict(self._scanned_devices()), self._gateways_of, self._learn_unifi_device,
         )
         live_layout = QVBoxLayout(self.live_network_page)
         live_layout.setContentsMargins(0, 0, 0, 0)

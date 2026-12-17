@@ -115,6 +115,75 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(tw.capture_filter(PC), "not ether host 02:00:00:00:00:01 or ether multicast or vlan")
 
 
+def lldp(source, name, description="", enabled=0x0004, port="Port 7"):
+    """LLDP frame. enabled: capability bits (0x04 switch, 0x08 Wi-Fi AP, 0x10 router, 0x20 phone)."""
+    def tlv(kind, data):
+        return struct.pack("!H", kind << 9 | len(data)) + data
+
+    body = (tlv(1, b"\x04" + source) + tlv(2, b"\x05" + port.encode()) + tlv(3, b"\x00\x78")
+            + tlv(5, name.encode()) + (tlv(6, description.encode()) if description else b"")
+            + tlv(7, struct.pack("!HH", enabled | 0x04, enabled)) + tlv(0, b""))
+    return b"\x01\x80\xc2\x00\x00\x0e" + source + b"\x88\xcc" + body
+
+
+def cdp(source, name, platform, capabilities):
+    def tlv(kind, data):
+        return struct.pack("!HH", kind, len(data) + 4) + data
+
+    payload = b"\x02\xb4\x00\x00" + tlv(1, name.encode()) + tlv(4, struct.pack("!I", capabilities)) + \
+        tlv(6, platform.encode())
+    snap = b"\xaa\xaa\x03\x00\x00\x0c\x20\x00" + payload
+    return b"\x01\x00\x0c\xcc\xcc\xcc" + source + struct.pack("!H", len(snap)) + snap
+
+
+class RoleTests(Case):
+    def test_neighbours_are_told_apart(self):
+        ap, switch, phone = bytes.fromhex("f4e2c6000001"), bytes.fromhex("f4e2c6000002"), bytes.fromhex("00aabb000003")
+        snapshot = self.second([
+            lldp(ap, "Office AP", "U6-Lite, 6.6.55", enabled=0x0008),
+            lldp(switch, "Core USW", "USW-24-PoE, 7.0.50"),
+            lldp(bytes.fromhex("f4e2c6000004"), "Loft", enabled=0x0008),  # capabilities alone
+            cdp(phone, "SEP00AABB000003", "Cisco IP Phone 8841", 0x80 | 0x08),
+            cdp(bytes.fromhex("00aabb000005"), "ap-hall", "cisco AIR-AP2802I-E-K9", 0x02),
+        ])
+        kinds = {device.name: device.kind for device in snapshot.insight.devices}
+        self.assertEqual(kinds, {"Office AP": "Access point", "Core USW": "Switch", "Loft": "Access point",
+                                 "SEP00AABB000003": "IP phone", "ap-hall": "Access point"})
+        texts = [event.text for event in snapshot.insight.events]
+        self.assertIn("LLDP: switch Core USW, port Port 7.", texts)
+        self.assertIn("LLDP: access point Office AP (U6-Lite) announced itself.", texts)
+        self.assertEqual(self.device(snapshot, ap).model, "U6-Lite")
+
+    def test_live_network_passes_on_what_devices_say(self):
+        from PyQt6.QtGui import QFont
+        from PyQt6.QtWidgets import QApplication
+
+        from ui import live_network_tab
+
+        QApplication.instance() or QApplication([])
+        heard = []
+        tab = live_network_tab.LiveNetworkTab(QFont(), print, list, lambda mac: "", dict, lambda name: [],
+                                              lambda *args: heard.append(args))
+        ap = bytes.fromhex("f4e2c6000001")
+        snapshot = self.second([lldp(ap, "Office AP", "U6-Lite, 6.6.55", enabled=0x0008)])
+        tab.on_item(snapshot)
+        tab.on_item(snapshot)  # told once only
+        self.assertEqual(heard, [("F4:E2:C6:00:00:01", "Office AP", "U6-Lite", "Access point")])
+
+    def test_unifi_discovery_keeps_the_brand(self):
+        device = ni.Device("F4:E2:C6:00:00:01")
+        device.kind = "UniFi"
+        self.insight._better_kind(device, "Access point")
+        self.assertEqual(device.kind, "Access point")
+        self.insight._better_kind(device, "UniFi access point")
+        self.assertEqual(device.kind, "UniFi access point")
+        self.insight._better_kind(device, "Switch")
+        self.assertEqual(device.kind, "UniFi access point")
+        self.assertEqual(ni.device_role(model="UDM-Pro"), "Gateway")
+        self.assertEqual(ni.device_role(capabilities="Switch / Router"), "Switch")
+        self.assertEqual(ni.device_role(capabilities="Router"), "Router")
+
+
 class AnnouncementTests(Case):
     def test_names_from_dhcp_and_netbios(self):
         options = bytes([12, 6]) + b"laptop" + bytes([60, 8]) + b"MSFT 5.0"
