@@ -20,11 +20,12 @@ from PyQt6.QtWidgets import (
 )
 
 from ui import help_text
+from ui.settings_cards import SettingsCardsMixin
 from ui.updates_card import UpdatesCard
 from ui.widgets import add_card_help
 
 
-class SettingsTabMixin:
+class SettingsTabMixin(SettingsCardsMixin):
     class NoWheelSlider(QSlider):
         def wheelEvent(self, event):
             event.ignore()
@@ -58,7 +59,8 @@ class SettingsTabMixin:
         left_scroll = self.settings_scroll = QScrollArea()
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Never cut a card off: the column is kept wide enough (below), with a scroll bar as a last resort.
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         left_scroll_content = QWidget()
         left_scroll.setWidget(left_scroll_content)
         sections_layout = QVBoxLayout(left_scroll_content)
@@ -168,21 +170,29 @@ class SettingsTabMixin:
             lambda state: self._set_persisted_setting("auto_port_scan", bool(state))
         )
         scanning_form.addRow("Port Scan:", self.auto_port_scan_checkbox)
+        self._add_port_extras(scanning_form)
         sections_layout.addWidget(scanning_card)
 
+        make_card = self._make_settings_section_card
+        sections_layout.addWidget(self._build_report_look_card(make_card))
+        sections_layout.addWidget(self._build_report_content_card(make_card))
+        sections_layout.addWidget(self._build_diagnostics_card(make_card))
+        sections_layout.addWidget(self._build_advanced_card(make_card))
+
         maintenance_card, maintenance_form = self._make_settings_section_card(
-            "Cache And Maintenance", 120, help_text.MAINTENANCE
+            "Cache, Clean Up And Reset", 120, help_text.MAINTENANCE
         )
 
         self.clear_cache_button = QPushButton("Clear App ARP Scan Hostname/MAC Cache")
         self.clear_cache_button.clicked.connect(self.clear_hostname_cache)
         self.clear_cache_button.setMinimumHeight(30)
-        maintenance_form.addRow("", self.clear_cache_button)
+        maintenance_form.addRow(self.clear_cache_button)
 
         self.clear_local_net_cache_button = QPushButton("Clear PC ARP and DNS Cache")
         self.clear_local_net_cache_button.clicked.connect(self.clear_local_network_cache)
         self.clear_local_net_cache_button.setMinimumHeight(30)
-        maintenance_form.addRow("", self.clear_local_net_cache_button)
+        maintenance_form.addRow(self.clear_local_net_cache_button)
+        self._add_cleanup_buttons(maintenance_form)
         sections_layout.addWidget(maintenance_card)
 
         updates_box, updates_form = self._make_settings_section_card("Updates")
@@ -193,9 +203,12 @@ class SettingsTabMixin:
         sections_layout.addWidget(updates_box)
         sections_layout.addStretch(1)
 
-        content_layout.addWidget(left_scroll, 1)
+        # The settings get the larger share, and never less than their cards need.
+        self._fit_settings_column()
+        content_layout.addWidget(left_scroll, 3)
 
         cache_panel = QWidget()
+        cache_panel.setMinimumWidth(220)
         cache_layout = QVBoxLayout(cache_panel)
         cache_layout.setContentsMargins(0, 0, 0, 0)
         cache_layout.setSpacing(8)
@@ -207,10 +220,17 @@ class SettingsTabMixin:
         self.cached_mac_list.setMinimumHeight(0)
         self.cached_mac_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         cache_layout.addWidget(self.cached_mac_list)
-        content_layout.addWidget(cache_panel, 1)
+        content_layout.addWidget(cache_panel, 2)
 
         layout.addLayout(content_layout, 1)
         self.refresh_cached_mac_list()
+
+    def _fit_settings_column(self):
+        """Keep the settings column as wide as its widest card (again when Advanced is opened)."""
+        scroll = self.settings_scroll
+        scroll.setMinimumWidth(
+            scroll.widget().minimumSizeHint().width() + scroll.verticalScrollBar().sizeHint().width() + 2
+        )
 
     def _show_update_notice(self, version):
         self.update_notice.setText(f"Version {version} is available")

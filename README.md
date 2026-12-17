@@ -26,9 +26,6 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   - DNS Lookup: compares this PC's DNS servers with public ones
   - Link & Line Quality: this PC's link speed, duplex and error counters; the largest packet that reaches the
     internet (MTU); and delay, jitter and loss to the router and the internet, with a score for calls and video
-  - Traffic Watch: finds network loops (with a test frame), broadcast storms, chatty devices and flooded multicast
-    video, and shows Spanning Tree and the VLANs reaching the port
-  - Wi-Fi Info: live signal, channel and speed, and the access points in range
   - Site Report: what the app has found, as one PDF or HTML file
   - Switch Port Finder: the switch, port and VLAN the PC is plugged into (LLDP / CDP)
   - Syslog Server: receives the log messages devices send and shows them live, with filters by text, severity
@@ -37,12 +34,42 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   - Internet Speed Test, with a history grouped by external IP
   - CIDR / subnet converter
   - Web links
+- **Live Network** (needs Npcap): watches the wired network live, with health tiles, graphs and an event list.
+  On an ordinary port it lists the devices heard with the names and models they announce (DHCP, mDNS, UPnP, NetBIOS,
+  camera and UniFi discovery, LLDP) and finds loops (with a test frame), broadcast storms, chatty devices, flooded
+  multicast video, Spanning Tree changes, DHCP servers (and a rogue one), IP conflicts, a router whose MAC changes,
+  network scans, the IGMP querier and IPv6 routers. On a mirror (SPAN) port, which it notices by itself, it also shows
+  the conversations and protocols between other devices. Saves the last frames as a .pcap for Wireshark, and the
+  events as CSV
+- **Wi-Fi**: watches the Wi-Fi around this PC live, with health tiles, graphs and an event list.
+  - Normal mode, with any adapter: the connection's signal, channel and speed, and every access point, network and
+    channel in range, with what beacons tell (channel load and clients, Wi-Fi 6/7, 802.11r/k/v, PMF, WPS). Notices
+    roaming, signal drops, disconnections, new access points, a network offered with different security (a possible
+    fake copy), crowded and overlapping channels, and 2.4 GHz use where 5 GHz would be faster
+  - Monitor mode, with an adapter and driver that support it and Npcap installed with *Support raw 802.11 traffic*:
+    hears every frame on a channel (or hops between channels): each access point's clients and airtime, the networks
+    devices look for, retries, damaged frames, slow rates, deauthentication attacks, failed joins and hidden network
+    names. Saves the frames as a .pcap for Wireshark
 - **IP Settings**: change the IP settings of a network adapter, with saved presets.
 - **Network Status** (the icon at the right of the tabs): a small window that stays above all others and shows
   the Ethernet, Wi-Fi and VPN connections in use, live: IP address, gateway ping, internet, time connected and traffic.
   For Wi-Fi also the network, signal and access point; for a VPN whether it carries all traffic. Reopens with the app.
+  **Static** and **DHCP** beside the pin change the Ethernet adapter (or Wi-Fi, without Ethernet) quickly: the one in
+  use is highlighted. Static asks for the address, or takes one of the IP Settings presets
 
-Point at a **?** icon to see what a tab or tool does. **F1** to **F6** switch tabs.
+- **Settings**: theme, scan speed and ports (with presets for jobs such as CCTV, and your own port names), and:
+  - Site Report: company name, logo, heading colour, footer, page size and orientation, date format, file name
+    pattern, save folder, which sections start ticked, which device columns to show, and leaving out offline devices or
+    the external IP. An optional Technical details section lists the scan settings used
+  - Diagnostics: a log file (Errors only, Normal or Detailed), buttons to open the log and data folders, and
+    **Export Support Bundle**: one .zip with this PC's details, the settings (passwords left out) and the logs.
+    Shows whether Npcap is ready, and can turn it off for scans that misbehave on a VPN or unusual adapter
+  - Advanced: port scan timeout, ARP listen time, the internet test servers, Network Status refresh rates, the CCTV
+    live picture refresh and the Traffic Watch alarm levels, with **Restore Advanced Defaults**
+  - Clean up and reset: clear the speed test history, forget saved UniFi devices, delete downloaded tools, reset the
+    window and columns, or reset every setting
+
+Point at a **?** icon to see what a tab or tool does. **F1** to **F8** switch tabs.
 
 On first start a short tour explains each tab. It can be skipped, and run again from **Settings > Help**.
 
@@ -67,7 +94,7 @@ with the address in amber. Ping times and open ports on those rows can come from
 | Tool | Contacts |
 | --- | --- |
 | Connection Check | Cloudflare (1.1.1.1), Google (8.8.8.8) and Microsoft's connection test page |
-| Network Status | Cloudflare (1.1.1.1), or Google (8.8.8.8) if that fails: a connection opened every 15 seconds |
+| Network Status | Cloudflare (1.1.1.1), or Google (8.8.8.8) if that fails: a connection opened every 5 seconds, every 2 while it can't be reached |
 | DNS Lookup | Cloudflare, Google and Quad9, if **Compare with public servers** is ticked. Local names are never sent |
 | Trace Route | The target you enter |
 | Link & Line Quality | The internet host you enter (Cloudflare, 1.1.1.1, by default): pings only |
@@ -184,6 +211,8 @@ Everything the app saves is in `%LOCALAPPDATA%\NetworkToolkit`:
 | `speedtest_history.json` | Speed test results and notes |
 | `unifi_devices.json` | Names, models and firmware of UniFi devices, by MAC address |
 | `link_icons\` | Cached website icons |
+| `report_logo.png` | The logo for site reports, if one was chosen |
+| `logs\` | The app's log, kept to a few MB |
 | `tools\` | Speedtest CLI, if downloaded |
 | `updates\` | Downloaded updates, deleted once installed |
 

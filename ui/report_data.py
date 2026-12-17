@@ -3,6 +3,7 @@
 import ipaddress
 from datetime import datetime
 
+import app_settings
 from cctv import device_types
 from site_report import Section
 from ui import cctv_tab, unifi_tab
@@ -54,21 +55,39 @@ def _without_serials(window, with_serials):
     return lambda name: "" if name.split(".")[0].upper() in serials else name
 
 
+def _device_columns(settings):
+    chosen = set(app_settings.get(settings, "report_device_columns").split(","))
+    return [(key, title) for key, title in app_settings.DEVICE_COLUMNS if key in chosen]
+
+
 def _devices(window, with_serials, with_notes):
     table, rows = window.device_table, []
     clean = _without_serials(window, with_serials)
+    columns = _device_columns(window.settings)
+    skip_offline = app_settings.get(window.settings, "report_skip_offline")
+    left_out = 0
     for row in range(table.rowCount()):
         text = [table.item(row, column).text() for column in range(2, 10)]
         state = table.item(row, 7).data(0x0100)
+        if skip_offline and state == "offline":
+            left_out += 1
+            continue
         online = {"online": "Online", "no_ping": "Up, ignores ping", "offline": "Offline"}.get(state, "Not checked")
-        name = "" if text[0] == "---" else clean(text[0])
-        ports = "" if text[6] == "---" else text[6]
-        rows.append([text[1], name, table.item(row, 5).text(), text[2], (online, ONLINE_STATES[state][1]), ports]
-                    + ([text[7]] if with_notes else []))
+        values = {
+            "name": "" if text[0] == "---" else clean(text[0]),
+            "model": table.item(row, 5).text(),
+            "mac": text[2],
+            "status": (online, ONLINE_STATES[state][1]),
+            "ports": "" if text[6] == "---" else text[6],
+        }
+        rows.append([text[1]] + [values[key] for key, _ in columns] + ([text[7]] if with_notes else []))
     rows.sort(key=lambda row: _ip_order(row[0]))
-    headers = ["IP address", "Name", "Maker and model", "MAC address", "Status", "Open ports"]
+    headers = ["IP address"] + [title for _, title in columns]
+    intro = f"{len(rows)} device{'s' if len(rows) != 1 else ''}"
+    if left_out:
+        intro += f", not counting {left_out} offline"
     return Section("devices", "Devices", window._scan_finished_at if rows else None,
-                   f"{len(rows)} device{'s' if len(rows) != 1 else ''}", headers + (["Notes"] if with_notes else []), rows)
+                   intro, headers + (["Notes"] if with_notes else []), rows)
 
 
 def _conflicts(window):
@@ -124,7 +143,7 @@ def _wifi(window):
     when = tool.collected_at or (datetime.now() if tool.latest else None)
     if not (when and tool.latest and tool.latest["connection"]):
         return Section("wifi", "Wi-Fi")
-    return Section("wifi", "Wi-Fi", when, rows=[row[:2] for row in tool.connection_rows()])
+    return Section("wifi", "Wi-Fi", when, rows=tool.report_rows())
 
 
 def _speed(window):
@@ -132,7 +151,39 @@ def _speed(window):
     if not test:
         return Section("speed", "Internet speed")
     when = datetime.strptime(test["time"], "%Y-%m-%d %H:%M:%S")
-    return Section("speed", "Internet speed", when, rows=[row for row in result_rows(test) if row[0] != "Tested"])
+    hidden = {"Tested"} | ({"External IP"} if app_settings.get(window.settings, "report_hide_external_ip") else set())
+    return Section("speed", "Internet speed", when, rows=[row for row in result_rows(test) if row[0] not in hidden])
+
+
+def _appendix(window):
+    """How the app was set up: explains why a scan may have missed something."""
+    import diagnostics
+    from version import APP_VERSION
+
+    get = lambda key: app_settings.get(window.settings, key)  # noqa: E731
+    npcap_text = diagnostics.npcap_status()[1] if get("use_npcap") else "Turned off in Settings"
+    targets = ", ".join(f"{ip}:{port}" for ip, port in app_settings.parse_targets(get("internet_targets")))
+    rows = [
+        ("App version", APP_VERSION),
+        ("Npcap (fast ARP scan)", npcap_text),
+        ("Ports scanned", get("ports_list")),
+        ("Scan threads", str(get("max_threads"))),
+        ("Port timeout", f"{get('port_timeout'):g} seconds"),
+        ("ARP listen time", f"{get('arp_listen'):g} seconds"),
+        ("Internet test servers", targets),
+    ]
+    return Section("appendix", "Technical details", datetime.now(),
+                   "How this app was set up when the checks were made.", rows=rows)
+
+
+# (key, title) of every section, in report order. Settings lists these for the default ticks.
+SECTIONS = (
+    ("network", "This PC's network"), ("check", "Connection check"), ("switch", "Switch port"),
+    ("dhcp", "DHCP servers"), ("line", "Link and line quality"), ("traffic", "Loops and broadcast traffic"),
+    ("wifi", "Wi-Fi"), ("speed", "Internet speed"), ("conflicts", "IP conflicts"), ("devices", "Devices"),
+    ("cameras", "Cameras and recorders"), ("unifi", "UniFi devices"), ("appendix", "Technical details"),
+)
+NOT_TICKED_BY_DEFAULT = ("appendix",)
 
 
 def collect(window, with_serials=False, with_notes=False):
@@ -141,4 +192,5 @@ def collect(window, with_serials=False, with_notes=False):
         _network(window), _check(window), _switch(window), _dhcp(window), _line(window), _traffic(window),
         _wifi(window), _speed(window),
         _conflicts(window), _devices(window, with_serials, with_notes), _cameras(window, with_serials), _unifi(window),
+        _appendix(window),
     ]

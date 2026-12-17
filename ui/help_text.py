@@ -22,6 +22,33 @@ NETWORK_TOOLS = """<b>Network Tools</b>
 <p>Small tools for testing a connection and looking things up.</p>
 <p>Point at the <b>?</b> beside a tool's name to see what it does.</p>"""
 
+LIVE_NETWORK = """<b>Live Network</b>
+<p>Watches the wired network this PC is plugged into, live, until stopped. Needs Npcap.</p>
+<p><b>On an ordinary port</b> it hears what devices announce: it lists them with the names and models they give
+(DHCP, mDNS, UPnP, NetBIOS, camera and UniFi discovery, LLDP), and finds loops, broadcast storms, Spanning Tree
+changes, DHCP servers (and a second, rogue one), IP conflicts, a router whose MAC address changes, devices scanning the
+network, devices that can't get an address, the IGMP querier and IPv6 routers.</p>
+<p><b>On a mirror (SPAN) port</b> it also sees the traffic between other devices, and notices by itself: then
+<b>Conversations</b> and <b>Protocols</b> show who talks to whom, what with, and how much.</p>
+<p><b>Loop test</b> sends a small test frame every two seconds; if it comes back, two switch ports are joined somewhere.</p>
+<p><b>Save Capture</b> saves the last frames heard (up to about 96 MB) as a .pcap file for Wireshark.
+<b>Save Events</b> saves the event list as CSV.</p>"""
+
+WIFI = """<b>Wi-Fi</b>
+<p>Watches the Wi-Fi around this PC, live, until stopped.</p>
+<p><b>Normal mode</b> works with any Wi-Fi adapter. It shows this PC's connection (signal, channel, speed) and every
+access point in range, with what their beacons tell: how busy the channel is and how many clients each has (where
+the access point says), Wi-Fi 6 and 7, fast roaming (802.11r/k/v), protected management frames and WPS. It notices
+roaming, signal drops, disconnections, new access points, networks offered with different security (a possible fake
+copy), crowded and overlapping channels and 2.4 GHz use where 5 GHz would be faster. Windows 11 only allows this with
+location access turned on.</p>
+<p><b>Monitor mode</b> needs an adapter and driver that support it, and Npcap installed with <b>Support raw 802.11
+traffic</b>. The adapter leaves its network and hears every frame on one channel, from every network: the clients of
+each access point and the networks devices look for, retries, damaged frames, airtime used, slow rates,
+deauthentication attacks, failed joins (often a wrong password) and hidden network names. Pick a channel or hop
+between them (this uses WlanHelper.exe, which comes with Npcap), and run the app as administrator if it won't start.
+<b>Save Capture</b> saves the frames as a .pcap file for Wireshark.</p>"""
+
 IP_SETTINGS = """<b>IP Settings</b>
 <p>Changes this PC's own IP address, for example to reach a device on another subnet.</p>
 <p><b>To use it:</b> choose a network interface, fill in the boxes or pick a preset, then press
@@ -29,7 +56,9 @@ IP_SETTINGS = """<b>IP Settings</b>
 <p><b>Set DHCP</b> goes back to getting an address automatically.</p>"""
 
 SETTINGS = """<b>Settings</b>
-<p>How the app looks, how it scans, and updates. Changes are saved straight away.</p>
+<p>How the app looks, how it scans, the site report, diagnostics and updates. Changes are saved straight away.</p>
+<p>Timeouts, test servers and Traffic Watch alarm levels are under <b>Advanced</b>. If something goes wrong, turn up
+the log under <b>Diagnostics</b> and export a support bundle.</p>
 <p>The list on the right shows the device names remembered from earlier scans.</p>"""
 
 MONITOR = """<b>Device Online Monitor</b>
@@ -50,19 +79,26 @@ setting up.</p>
 controller so they can be adopted.</p>
 <p><b>Check Status</b> shows whether a device can reach its controller.</p>"""),
     ("Network Tools", "Network Tools", """<p>A set of tools for testing a connection and finding things out: Connection
-Check, ping, trace route, DNS lookup, link and line quality, Traffic Watch for loops and storms, Wi-Fi info, speed
-test, DHCP and switch port finders, a temporary DHCP server, a syslog server, a subnet calculator and a site report.</p>
+Check, ping, trace route, DNS lookup, link and line quality, speed test, DHCP and switch port finders, a temporary DHCP server, a syslog server, a subnet calculator and a site report.</p>
 <p>Point at the <b>?</b> beside a tool's name to see what it does.</p>"""),
+    ("Live Network", "Live Network", """<p>Watches the wired network live: the devices heard and what they are,
+loops, broadcast storms, Spanning Tree, DHCP servers, IP conflicts and the router, with health tiles at the top.</p>
+<p>Plugged into a mirror (SPAN) port, it also shows the conversations and protocols between other devices.</p>"""),
+    ("Wi-Fi", "Wi-Fi", """<p>Watches the Wi-Fi around this PC: the connection's signal and speed, every access
+point and channel in range, roaming and problems as they happen.</p>
+<p>With an adapter that supports <b>monitor mode</b>, it hears every frame on a channel: clients, retries, airtime and
+deauthentication attacks.</p>"""),
     ("IP Settings", "IP Settings", """<p>Changes this PC's own IP address, for example to reach a device on another
 subnet. Save the addresses you use often as presets.</p>
 <p><b>Set DHCP</b> goes back to getting an address automatically.</p>"""),
-    ("Settings", "Settings", """<p>The theme, scanning options and updates. Changes are saved straight away.</p>
-<p>The <b>?</b> at the top right explains whichever tab you're on, and <b>F1</b> to <b>F6</b> switch tabs. You can run
+    ("Settings", "Settings", """<p>The theme, scanning options, the site report's look, diagnostics and updates.
+Changes are saved straight away.</p>
+<p>The <b>?</b> at the top right explains whichever tab you're on, and <b>F1</b> to <b>F8</b> switch tabs. You can run
 this tour again from here, under <b>Help</b>.</p>"""),
 )
 
 # Added to the help of every tab.
-TAB_KEYS = "<p>Press <b>F1</b> to <b>F6</b> to switch tabs.</p>"
+TAB_KEYS = "<p>Press <b>F1</b> to <b>F8</b> to switch tabs.</p>"
 
 # Cards on the Network Tools tab, by the key used there.
 TOOLS = {
@@ -92,12 +128,6 @@ means PPPoE, a VPN or a tunnel on the way.</p>
 <p><b>Test Line Quality</b> pings the router and the internet host five times a second, and gives the delay, jitter,
 loss and a score for calls and video. Comparing the two shows whether a problem is on the local network or past the
 router.</p>""",
-    "traffic": """<b>Traffic Watch</b>
-<p>Finds network loops, broadcast storms and devices that flood the network, from wherever this PC is plugged in.</p>
-<p>It counts the broadcast and multicast traffic that reaches this PC, and lists the busiest devices. Every two
-seconds it sends a small test frame: if that comes back again and again, two switch ports are joined somewhere.</p>
-<p>It also shows Spanning Tree (the root switch, and how often the network changes), VLAN tags reaching this port, and
-multicast video that the switch sends to every port. It runs until stopped, and needs Npcap.</p>""",
     "syslog": """<b>Syslog Server</b>
 <p>Receives the log messages that cameras, recorders, switches, access points and routers can send, and shows them
 as they arrive. Useful to see why a device drops off, restarts or refuses a login.</p>
@@ -122,11 +152,6 @@ every hop after it loses too.</p>""",
 <p>Looks up a name on each of this PC's DNS servers, or the name that belongs to an IP address.</p>
 <p><b>Compare with public servers</b> also asks Cloudflare, Google and Quad9. Local names and addresses are never sent
 to them.</p>""",
-    "wifi": """<b>Wi-Fi Info</b>
-<p>Shows this PC's Wi-Fi signal, channel and speed, updated every two seconds. Walk around with it to find weak
-spots: below about -67 dBm, calls and video start to suffer.</p>
-<p>The list shows the other access points in range. Many on the same channel slow each other down.</p>
-<p>Windows 11 only allows this with location access turned on.</p>""",
     "speed": """<b>Internet Speed Test</b>
 <p>Measures this connection's download speed, upload speed and ping.</p>
 <p>Past results are kept by external IP address, so each site has its own history.</p>""",
@@ -137,7 +162,8 @@ spots: below about -67 dBm, calls and video start to suffer.</p>
 <p>Puts what the app has found since it was opened into one file, to hand over or keep after a job.</p>
 <p><b>To use it:</b> run the scans and tools you want in it first, then tick them here.</p>
 <p>It never includes passwords or camera pictures. Serial numbers and your own device notes are only included if you
-tick them.</p>""",
+tick them.</p>
+<p>Your company name, logo, page size, file name and which sections start ticked are set in <b>Settings</b>.</p>""",
     "links": """<b>Web Links</b>
 <p>Your list of useful web pages, grouped by category.</p>
 <p>Point at a link to see its address.</p>""",
@@ -150,9 +176,43 @@ PERFORMANCE = """<b>Performance</b>
 
 SCANNING = """<b>Scanning Settings</b>
 <p><b>Ports to scan:</b> the ports checked on each device in Net Scan.</p>
-<p><b>Auto-start port scan:</b> checks those ports as soon as an ARP scan finishes.</p>"""
+<p><b>Auto-start port scan:</b> checks those ports as soon as an ARP scan finishes.</p>
+<p><b>Port presets:</b> fills in the ports for a common job, such as CCTV.</p>
+<p><b>Extra port names:</b> your own names for the Open Ports column, written as port=name, e.g. 37777=dahua.</p>"""
 
 MAINTENANCE = """<b>Cache And Maintenance</b>
 <p><b>App cache:</b> forgets the device names this app remembers from earlier scans.</p>
 <p><b>PC cache:</b> clears the addresses and DNS lookups Windows remembers. Useful after a device or address has been
-changed. It may need administrator rights.</p>"""
+changed. It may need administrator rights.</p>
+<p><b>Clean up:</b> clears the speed test history, the UniFi names learnt over SSH, or the downloaded Speedtest CLI.</p>
+<p><b>Reset:</b> puts the window and columns, or every setting, back as they were at first start. The app restarts.
+Presets, web links, history and the device cache are kept.</p>"""
+
+DIAGNOSTICS = """<b>Diagnostics</b>
+<p><b>Log file:</b> what the app writes down. <b>Errors only</b> is enough day to day. Choose <b>Detailed</b> while
+chasing a problem: it records every step of a scan.</p>
+<p><b>Support bundle:</b> one .zip with this PC's details, your settings (passwords left out) and the logs, to send
+with a problem report. Read it before sending it on.</p>
+<p><b>Npcap:</b> makes ARP scans fast and finds IP conflicts. If scans miss devices or fail on a VPN or an unusual
+adapter, turn it off here: scans then use ping and Windows' own ARP table.</p>"""
+
+ADVANCED = """<b>Advanced</b>
+<p><b>Port scan timeout:</b> how long to wait for each device's ports. Raise it on slow links, Wi-Fi or VPNs.</p>
+<p><b>ARP listen time:</b> how long to wait for devices to answer. Raise it for devices that are slow to wake.</p>
+<p><b>Internet test servers:</b> what Connection Check, Network Status and Link &amp; Line Quality connect to. Change
+them on networks that block 1.1.1.1 or 8.8.8.8.</p>
+<p><b>Traffic Watch alarms:</b> the rates that count as a storm or flood. Raise them on busy networks that give
+false alarms.</p>
+<p><b>Restore Advanced Defaults</b> puts all of these back.</p>"""
+
+REPORT_LOOK = """<b>Site Report: Look And Saving</b>
+<p>Your company name, logo, contact details and heading colour, to make the report your own.</p>
+<p><b>File name:</b> use {site}, {date} and {engineer}. One that is empty is left out.</p>
+<p><b>Save in:</b> a fixed folder for reports. Left empty, the last folder used is offered.</p>"""
+
+REPORT_CONTENT = """<b>Site Report: Contents</b>
+<p>Which sections start ticked on the Site Report card, and what the device list shows. You can still change the
+ticks for each report.</p>
+<p><b>Technical details</b> adds the app's version and scan settings, which help explain why a scan missed a
+device.</p>
+<p>Leaving out the external IP keeps this site's public address out of reports that may be passed around.</p>"""

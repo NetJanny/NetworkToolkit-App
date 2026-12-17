@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import QApplication
 import dhcp_discovery
 import npcap
 import traffic_watch as tw
-from ui import traffic_watch_tool
+from ui import live_network_tab
 
 PC = bytes.fromhex("020000000001")
 CAMERA = bytes.fromhex("020000000002")
@@ -190,25 +190,37 @@ class ToolTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_shows_a_snapshot(self):
-        tool = traffic_watch_tool.TrafficWatchTool(QFont(), print, list, lambda mac: "Acme", dict)
+        tool = live_network_tab.LiveNetworkTab(QFont(), print, list, lambda mac: "Acme", dict, lambda name: [])
         clock = Clock()
         watch = tw.Watch(PC, clock)
         for frame in (arp(), stp_frame(), pvst_frame(vlan=20)):
             watch.feed(frame)
         clock.now += 1
         tool.on_item(watch.snapshot())
-        self.assertIn("Broadcast 1/s", tool.rates.text())
         self.assertIn("No loop", tool.findings.text())
-        self.assertIn("Root bridge 32768 / 00:11:22:33:CC:CC (Acme)", tool.details.text())
-        self.assertIn("VLAN 20", tool.details.text())
-        self.assertEqual(tool.senders.rows()[0][:3], ("Acme", "", "2"))
-        self.assertEqual(tool.senders.rows()[0][5], "00:11:22:33:AA:BB")
-        self.assertEqual(traffic_watch_tool._short("Zhejiang Dahua Technology Co., Ltd."), "Zhejiang Dahua Technology…")
+        self.assertIn("Root bridge 32768 / 00:11:22:33:CC:CC (Acme)", tool.network.text())
+        self.assertIn("VLAN 20", tool.network.text())
+        self.assertEqual([tile.title.text() for tile in tool.tiles][:4], ["Port", "Loops", "Broadcasts", "Spanning Tree"])
+        self.assertIn("1 a second", tool.tiles[2].value.text())
+        rows = {row[2]: row for row in tool.devices.rows()}
+        self.assertEqual(rows["02:00:00:00:00:02"][1], "192.168.1.64")
+        self.assertEqual(rows["00:11:22:33:AA:BB"][3], "Acme")
+        self.assertEqual(live_network_tab._short("Zhejiang Dahua Technology Co., Ltd."), "Zhejiang Dahua Technology…")
         rows = dict(row for row in tool.report_rows() if row[0] != "Finding")
         self.assertEqual(rows["VLANs seen"], "20")
+        self.assertEqual(rows["Devices heard"], "2")
+
+    def test_can_be_shown(self):
+        # Painting it once caught a style sheet that set itself again for ever.
+        tool = live_network_tab.LiveNetworkTab(QFont(), print, list, lambda mac: "", dict, lambda name: [])
+        tool.resize(1100, 550)
+        tool.show()
+        self.app.processEvents()
+        self.assertFalse(tool.grab().isNull())
+        tool.close()
 
     def test_needs_npcap(self):
-        tool = traffic_watch_tool.TrafficWatchTool(QFont(), print, list, lambda mac: "", dict)
+        tool = live_network_tab.LiveNetworkTab(QFont(), print, list, lambda mac: "", dict, lambda name: [])
         with mock.patch("npcap.npcap_ready", return_value=False):
             tool.start()
         self.assertFalse(tool.busy())

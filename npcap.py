@@ -226,6 +226,10 @@ class _BpfProgram(ctypes.Structure):
     _fields_ = [("length", ctypes.c_uint), ("instructions", ctypes.c_void_p)]
 
 
+class _Stats(ctypes.Structure):
+    _fields_ = [("received", ctypes.c_uint), ("dropped", ctypes.c_uint), ("interface_dropped", ctypes.c_uint)]
+
+
 _library = None
 _library_lock = threading.Lock()
 
@@ -247,6 +251,15 @@ def _load():
         for name, result, arguments in (
             ("pcap_open_live", handle, [text, number, number, number, text]),
             ("pcap_close", None, [handle]),
+            ("pcap_create", handle, [text, text]),
+            ("pcap_set_snaplen", number, [handle, number]),
+            ("pcap_set_promisc", number, [handle, number]),
+            ("pcap_set_timeout", number, [handle, number]),
+            ("pcap_set_buffer_size", number, [handle, number]),
+            ("pcap_can_set_rfmon", number, [handle]),
+            ("pcap_set_rfmon", number, [handle, number]),
+            ("pcap_activate", number, [handle]),
+            ("pcap_set_datalink", number, [handle, number]),
             ("pcap_geterr", text, [handle]),
             ("pcap_datalink", number, [handle]),
             ("pcap_setmintocopy", number, [handle, number]),
@@ -254,6 +267,8 @@ def _load():
             ("pcap_setfilter", number, [handle, ctypes.POINTER(_BpfProgram)]),
             ("pcap_freecode", None, [ctypes.POINTER(_BpfProgram)]),
             ("pcap_sendpacket", number, [handle, text, number]),
+            ("pcap_setbuff", number, [handle, number]),
+            ("pcap_stats", number, [handle, ctypes.POINTER(_Stats)]),
             ("pcap_next_ex", number, [handle, ctypes.POINTER(ctypes.POINTER(_PacketHeader)),
                                       ctypes.POINTER(ctypes.c_void_p)]),
         ):
@@ -273,7 +288,8 @@ class Capture:
 
     READ_TIMEOUT_MS = 50
 
-    def __init__(self, adapter, capture_filter):
+    def __init__(self, adapter, capture_filter, buffer_bytes=0):
+        """buffer_bytes: Npcap's kernel buffer, for busy links (it is 1 MB unless set)."""
         self._handle = None
         self._pcap = _load()
         error = ctypes.create_string_buffer(256)
@@ -286,6 +302,8 @@ class Capture:
             if self._pcap.pcap_datalink(self._handle) != 1:
                 raise NpcapError(f"{adapter.name} is not an Ethernet or Wi-Fi adapter")
             self._check(self._pcap.pcap_setmintocopy(self._handle, 0))  # hand packets over as they arrive
+            if buffer_bytes:
+                self._check(self._pcap.pcap_setbuff(self._handle, buffer_bytes))
             program = _BpfProgram()
             self._check(self._pcap.pcap_compile(
                 self._handle, ctypes.byref(program), capture_filter.encode("ascii"), 1, 0xFFFFFFFF,
@@ -325,9 +343,112 @@ class Capture:
             return None
         return ctypes.string_at(data, header.contents.captured)
 
+    def stats(self):
+        """(frames received, frames dropped because they weren't read in time) since opening."""
+        stats = _Stats()
+        self._check(self._pcap.pcap_stats(self._handle, ctypes.byref(stats)))
+        return stats.received, stats.dropped + stats.interface_dropped
+
     def frames(self, seconds):
         """Everything arriving in the next `seconds`; yields None in quiet moments, so the
         caller gets the chance to stop."""
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             yield self.read()
+
+
+# ------------------------------------------------------------- Wi-Fi monitor mode
+
+RADIOTAP, RAW_80211 = 127, 105  # link types of raw Wi-Fi frames, with and without radio headers
+
+
+class RadioCapture(Capture):
+    """A Wi-Fi adapter in monitor mode: every Wi-Fi frame it hears on its channel, from any network.
+
+    Needs Npcap installed with "Support raw 802.11 traffic" and an adapter and driver that allow
+    monitor mode. NpcapError says, in words fit for the user, which of these is missing. While open,
+    the adapter is off its network, and the channel is the one it was last on (set it with
+    WlanHelper.exe, which comes with Npcap).
+    """
+
+    def __init__(self, adapter, buffer_bytes=8 * 1024 * 1024):  # pylint: disable=super-init-not-called
+        self._handle = None
+        self._pcap = _load()
+        error = ctypes.create_string_buffer(256)
+        device = rf"\Device\NPF_{adapter.guid}".encode("ascii")
+        self._handle = self._pcap.pcap_create(device, error)
+        if not self._handle:
+            reason = error.value.decode("utf-8", "replace").strip()
+            raise NpcapError(f"Npcap could not open {adapter.name}: {reason or 'unknown error'}")
+        try:
+            can = self._pcap.pcap_can_set_rfmon(self._handle)
+            if can < 0:
+                raise NpcapError(f"Npcap could not check {adapter.name} for monitor mode: {self._error()}. "
+                                 "Reinstall Npcap with \"Support raw 802.11 traffic\" ticked.")
+            if can == 0:
+                raise NpcapError(f"{adapter.name} (or its driver) can't do monitor mode, or Npcap was installed "
+                                 "without \"Support raw 802.11 traffic\".")
+            for call, value in ((self._pcap.pcap_set_rfmon, 1), (self._pcap.pcap_set_snaplen, 65535),
+                                (self._pcap.pcap_set_promisc, 1), (self._pcap.pcap_set_timeout, self.READ_TIMEOUT_MS),
+                                (self._pcap.pcap_set_buffer_size, buffer_bytes)):
+                self._check(call(self._handle, value))
+            code = self._pcap.pcap_activate(self._handle)
+            if code < 0:
+                raise NpcapError(f"{adapter.name} would not start monitor mode: {self._error()} (run the app as "
+                                 "administrator, and check no other program is using the adapter).")
+            if self._pcap.pcap_datalink(self._handle) not in (RADIOTAP, RAW_80211):
+                self._pcap.pcap_set_datalink(self._handle, RADIOTAP)
+            self.link_type = self._pcap.pcap_datalink(self._handle)
+            if self.link_type not in (RADIOTAP, RAW_80211):
+                raise NpcapError(f"{adapter.name} stayed in normal mode: its driver hands over Ethernet-style frames "
+                                 "only.")
+            self._check(self._pcap.pcap_setmintocopy(self._handle, 0))
+        except Exception:
+            self.close()
+            raise
+
+    def _error(self):
+        return (self._pcap.pcap_geterr(self._handle) or b"").decode("utf-8", "replace") or "unknown error"
+
+
+def monitor_mode_possible(adapter):
+    """(True, "") or (False, why not), without changing the adapter."""
+    try:
+        pcap = _load()
+    except NpcapError as exc:
+        return False, str(exc)
+    error = ctypes.create_string_buffer(256)
+    handle = pcap.pcap_create(rf"\Device\NPF_{adapter.guid}".encode("ascii"), error)
+    if not handle:
+        return False, error.value.decode("utf-8", "replace").strip() or "Npcap could not open the adapter"
+    try:
+        can = pcap.pcap_can_set_rfmon(handle)
+    finally:
+        pcap.pcap_close(handle)
+    if can == 1:
+        return True, ""
+    return False, ("the adapter or its driver can't do monitor mode, or Npcap was installed without "
+                   "\"Support raw 802.11 traffic\"")
+
+
+def set_channel(adapter, channel, quiet=False):
+    """Tunes a Wi-Fi adapter in monitor mode, with WlanHelper.exe from Npcap. quiet: ignore failures (a
+    channel this country or adapter doesn't allow, while hopping)."""
+    import subprocess
+
+    helper = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "Npcap", "WlanHelper.exe")
+    if not os.path.exists(helper):
+        if quiet:
+            return
+        raise NpcapError("WlanHelper.exe, which comes with Npcap, was not found: the channel can't be changed")
+    try:
+        result = subprocess.run([helper, adapter.guid.strip("{}"), "channel", str(channel)], capture_output=True,
+                                text=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError) as exc:
+        if not quiet:
+            raise NpcapError(f"Could not change to channel {channel}: {exc}") from exc
+        return
+    if result.returncode and not quiet:
+        reason = (result.stdout + result.stderr).strip().splitlines()
+        raise NpcapError(f"{adapter.name} would not change to channel {channel}"
+                         + (f": {reason[-1]}" if reason else ""))

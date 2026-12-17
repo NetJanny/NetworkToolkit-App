@@ -2,7 +2,10 @@
 loops, broadcast storms, chatty devices, flooded multicast video, Spanning Tree and VLANs.
 
 Every device on a network segment receives broadcasts, so this PC sees them wherever it is plugged in.
-A loop test frame is also sent now and then: if it comes back more than once, the network has a loop."""
+A loop test frame is also sent now and then: if it comes back more than once, the network has a loop.
+
+What the frames say about devices and the network (and, on a mirror port, the traffic between other
+devices) is read by network_insight, which this hands every frame to."""
 
 import os
 import socket
@@ -10,9 +13,16 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 
+import network_insight
 import npcap
 
 CAPTURE_FILTER = "ether multicast or vlan"
+CAPTURE_BUFFER = 16 * 1024 * 1024  # Npcap's buffer: a mirror port of a busy link fills 1 MB in moments
+
+
+def capture_filter(own_mac):
+    # Everything but this PC's own unicast traffic: on a mirror port, that is the traffic between others.
+    return f"not ether host {mac_text(own_mac).lower()} or ether multicast or vlan"
 LOOP_ETHERTYPE = 0x88B5  # set aside for local experiments (IEEE 802)
 LOOP_MAGIC = b"NTKLOOP"
 LOOP_EVERY = 2.0  # seconds between loop test frames
@@ -184,13 +194,16 @@ class Snapshot:
     findings: list
     loops: int  # test frames that came back
     duplicates: int  # most copies of one broadcast frame in one second
+    insight: object = None  # network_insight.InsightSnapshot
+    dropped: int = 0  # frames Npcap had to drop because they came faster than they were read
 
 
 class Watch:
-    def __init__(self, own_mac, clock=time.monotonic):
+    def __init__(self, own_mac, clock=time.monotonic, gateways=(), vendor_of=None):
         """own_mac: this PC's, as bytes. Frames it sends itself are not counted."""
         self._own = mac_text(own_mac)
         self._clock = clock
+        self.insight = network_insight.Insight(self._own, gateways, vendor_of, clock)
         self.started = self._last = clock()
         self.senders = {}
         self.frames = 0
@@ -220,6 +233,9 @@ class Watch:
     # -- frames ------------------------------------------------------------------
 
     def feed(self, raw):
+        if len(raw) >= 14 and not raw[0] & 1:  # unicast between two other devices
+            self.insight.passing(raw)
+            return
         frame = read_frame(raw)
         if frame is None:
             return
@@ -251,6 +267,7 @@ class Watch:
             sender.interval_broadcast += 1
         if frame.bpdu:
             self._bpdu(frame.bpdu)
+        self.insight.heard(raw)
 
     def _bpdu(self, bpdu):
         key = (bpdu.bridge_mac, bpdu.port, bpdu.vlan)
@@ -298,6 +315,8 @@ class Watch:
             self.peaks["multicast"], self.frames, senders, dict(self.bridges), set(self.roots),
             self.topology_changes, dict(self.vlans), [], self.loops, self.duplicates,
         )
+        video = any(sender.kinds.get("Multicast video") for sender in senders)
+        snapshot.insight = self.insight.tick(video)
         snapshot.findings = self._findings(snapshot, rates)
         return snapshot
 
@@ -339,16 +358,21 @@ class Watch:
                                             "device keeps going up and down."))
         if not found:
             found.append(Finding("online", "No loop or storm seen."))
+        if snapshot.insight is not None:
+            found += snapshot.insight.findings
+        order = {"error": 0, "warning": 1, "online": 2, "muted": 3}
+        found.sort(key=lambda finding: order.get(finding.color, 4))  # problems first
         if not snapshot.bridges and snapshot.seconds >= STP_WAIT:
             found.append(Finding("muted", "No Spanning Tree messages: the switch doesn't run it, or doesn't send it "
                                           "to this port. An unmanaged switch can't stop a loop."))
         return found
 
 
-def watch(adapter, on_snapshot, stopped, loop_test=True):
-    """Listens on `adapter` until stopped(), calling on_snapshot(Snapshot) every second."""
-    state = Watch(adapter.mac)
-    with npcap.Capture(adapter, CAPTURE_FILTER) as capture:
+def watch(adapter, on_snapshot, stopped, loop_test=True, gateways=(), vendor_of=None, buffer=None):
+    """Listens on `adapter` until stopped(), calling on_snapshot(Snapshot) every second.
+    buffer: a network_insight.CaptureBuffer to keep the frames in, for saving as .pcap."""
+    state = Watch(adapter.mac, gateways=gateways, vendor_of=vendor_of)
+    with npcap.Capture(adapter, capture_filter(adapter.mac), CAPTURE_BUFFER) as capture:
         next_test = last_snapshot = time.monotonic()
         while not stopped():
             now = time.monotonic()
@@ -357,10 +381,17 @@ def watch(adapter, on_snapshot, stopped, loop_test=True):
                 next_test = now + LOOP_EVERY
             if now >= last_snapshot + 1:
                 last_snapshot = now
-                on_snapshot(state.snapshot())
+                snapshot = state.snapshot()
+                try:
+                    snapshot.dropped = int(capture.stats()[1])
+                except (npcap.NpcapError, TypeError, ValueError, IndexError):
+                    pass
+                on_snapshot(snapshot)
             # In a storm frames come faster than they can be read: look at the clock every 500.
             for _ in range(500):
                 frame = capture.read()
                 if not frame:
                     break
+                if buffer is not None:
+                    buffer.add(frame)
                 state.feed(frame)

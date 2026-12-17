@@ -36,7 +36,8 @@ _VPN_WORDS = re.compile(
 _NOT_VPN = re.compile(r"hyper-v|virtualbox|vmware|loopback|bluetooth|wsl|docker|npcap", re.IGNORECASE)
 
 PING_SECONDS = 2.0
-INTERNET_SECONDS = 15.0
+INTERNET_SECONDS = 5.0
+LOST_SECONDS = 2.0  # how often to check again while the internet can't be reached
 WIFI_DETAIL_SECONDS = 5.0
 HISTORY = 40  # pings kept for the strip of bars
 
@@ -204,7 +205,7 @@ def _connect(target, source=""):
     started = time.perf_counter()
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as connection:
-            connection.settimeout(3)
+            connection.settimeout(2)
             if source:
                 connection.bind((source, 0))
             connection.connect(target)
@@ -313,6 +314,7 @@ class Monitor:
         self._jobs = {}  # key -> Future
         self._due = {}  # key -> time
         self._internet = {}  # index or "all" -> result
+        self._shown = set()  # adapter indexes in the last poll
         self._wlan = None
         self._wlan_problem = ""
         self._wifi = {}  # guid -> WifiDetail
@@ -340,12 +342,22 @@ class Monitor:
             self._due[key] = self._clock() + every
             self._jobs[key] = self._pool.submit(function, *arguments)
 
+    def _check_internet_soon(self, index=None, within=0.0):
+        """Brings the next internet check forward: for one adapter, and the overall one."""
+        for key in (("internet", index), ("internet", "all")) if index is not None else (("internet", "all"),):
+            self._due[key] = min(self._due.get(key, 0), self._clock() + within)
+
     def _store(self, key, result):
         kind, index = key[0], key[1]
         if kind == "ping":
-            self._pings.setdefault(index, deque(maxlen=HISTORY)).append(result)
+            pings = self._pings.setdefault(index, deque(maxlen=HISTORY))
+            if pings and (pings[-1] is None) != (result is None):
+                self._check_internet_soon(index)  # the router stopped answering, or started again
+            pings.append(result)
         elif kind == "internet":
             self._internet[index] = result if result is not None else False
+            if result is None:  # lost: keep looking, so its return shows quickly
+                self._check_internet_soon(None if index == "all" else index, LOST_SECONDS)
 
     def _forget(self, index):
         for store in (self._counters, self._rates, self._pings, self._up_since, self._internet):
@@ -429,6 +441,10 @@ class Monitor:
 
         for index in set(self._up_since) - {status.index for status in shown}:
             self._forget(index)
+        indexes = {status.index for status in shown}
+        if indexes != self._shown and not self._first_poll:
+            self._check_internet_soon()  # an adapter connected or went away
+        self._shown = indexes
         self._run(("internet", "all"), INTERNET_SECONDS, internet_check)
         self._first_poll = False
         order = {ETHERNET: 0, WIFI: 1, VPN: 2}

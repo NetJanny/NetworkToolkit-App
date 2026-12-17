@@ -184,7 +184,7 @@ class TutorialOverlay(QWidget):
             self.go_to(self.index + 1)
 
     def _on_tab_changed(self, tab_index):
-        """F1-F6 still switch tabs during the tour: follow along."""
+        """F1-F8 still switch tabs during the tour: follow along."""
         page = self.tabs.widget(tab_index)
         for index, step in enumerate(self.steps):
             if step[0] is page and index != self.index:

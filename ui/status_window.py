@@ -2,9 +2,25 @@
 
 import time
 
-from PyQt6.QtCore import QEvent, QPoint, QRectF, Qt, pyqtSignal
+import ipaddress
+
+from PyQt6.QtCore import QEvent, QPoint, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QGuiApplication, QPainter
-from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QToolButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLayout,
+    QLineEdit,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 import adapter_status as data
 import wifi_info
@@ -175,7 +191,8 @@ class StatusButton(QToolButton):
         self.setFixedSize(24, 22)
         self.setAccessibleName("Network Status")
         self.setToolTip("<b>Network Status</b><p>A small window, always on top, showing this PC's Ethernet, "
-                        "Wi-Fi and VPN connections live.</p>")
+                        "Wi-Fi and VPN connections live. <b>Static</b> and <b>DHCP</b> change this PC's IP address "
+                        "quickly.</p>")
         self._draw()
 
     def _draw(self):
@@ -272,13 +289,119 @@ class AdapterCard(QFrame):
                 strip.set_pings(status.pings)
 
 
+# -------------------------------------------------------------------- quick IP change
+
+def change_target(adapters):
+    """The adapter the Static and DHCP buttons change: Ethernet first, else the one carrying the internet,
+    else any but a VPN. None if there is none."""
+    usable = [status for status in adapters if status.kind != data.VPN]
+    return (next((status for status in usable if status.kind == data.ETHERNET), None)
+            or next((status for status in usable if status.carries_internet), None)
+            or (usable[0] if usable else None))
+
+
+def current_values(status):
+    """The adapter's settings as {ip, mask, gateway, dns1, dns2}, to start the dialog from."""
+    values = dict.fromkeys(("ip", "mask", "gateway", "dns1", "dns2"), "")
+    if status is not None and status.addresses:
+        ip, prefix = status.addresses[0]
+        values["ip"], values["mask"] = ip, str(ipaddress.IPv4Network(f"0.0.0.0/{prefix}").netmask)
+        values["gateway"] = status.gateway
+        values["dns1"], values["dns2"] = (list(status.dns) + ["", ""])[:2]
+    return values
+
+
+class StaticIpDialog(QDialog):
+    """Asks for an adapter's fixed IP settings, with the IP Settings tab's presets to pick from."""
+
+    def __init__(self, parent, adapters, target, presets):
+        super().__init__(parent)
+        from ui.ip_tab import clean_ip_values
+
+        self._clean = clean_ip_values
+        self._adapters = adapters
+        self.values = None
+        self.setWindowTitle("Static IP Address")
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.adapter_combo = QComboBox()
+        for status in adapters:
+            self.adapter_combo.addItem(f"{status.name} ({TITLES[status.kind]})", status.index)
+        self.adapter_combo.setCurrentIndex(max(0, self.adapter_combo.findData(target.index)))
+        self.adapter_combo.currentIndexChanged.connect(self._adapter_changed)
+        form.addRow("Adapter", self.adapter_combo)
+        self._presets = presets
+        self.preset_combo = QComboBox()
+        self.preset_combo.addItem("Choose a preset…" if presets else "No presets saved (see IP Settings)")
+        for preset in presets:
+            self.preset_combo.addItem(f"{preset['name']}  –  {preset['ip']}")
+        self.preset_combo.setEnabled(bool(presets))
+        self.preset_combo.activated.connect(self._preset_chosen)
+        form.addRow("Preset", self.preset_combo)
+        self.edits = {}
+        for key, label, hint in (("ip", "IP address", "e.g. 192.168.1.50"), ("mask", "Subnet mask", "255.255.255.0 or 24"),
+                                 ("gateway", "Gateway", "optional"), ("dns1", "DNS server", "optional"),
+                                 ("dns2", "Second DNS", "optional")):
+            edit = QLineEdit()
+            edit.setPlaceholderText(hint)
+            edit.returnPressed.connect(self.accept)
+            self.edits[key] = edit
+            form.addRow(label, edit)
+        layout.addLayout(form)
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        self.error.setStyleSheet(f"color: {theme.colors()['error']}; font-weight: 600;")
+        self.error.setVisible(False)
+        layout.addWidget(self.error)
+        note = QLabel("Windows asks for administrator approval to apply it.")
+        note.setObjectName("mutedLabel")
+        layout.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Apply")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.setMinimumWidth(340)
+        self._adapter_changed()
+
+    def adapter(self):
+        return next(status for status in self._adapters if status.index == self.adapter_combo.currentData())
+
+    def _adapter_changed(self, _index=None):
+        status = self.adapter()
+        # A static adapter starts from what it has; one on DHCP from an empty form (its lease is no use).
+        values = current_values(status) if not status.dhcp else dict(current_values(None), mask="255.255.255.0")
+        self._fill(values)
+
+    def _preset_chosen(self, index):
+        if index > 0:
+            self._fill(self._presets[index - 1])
+
+    def _fill(self, values):
+        for key, edit in self.edits.items():
+            edit.setText(values.get(key, ""))
+
+    def accept(self):
+        try:
+            self.values = self._clean({key: edit.text() for key, edit in self.edits.items()})
+        except ValueError as exc:
+            self.error.setText(f"Please check the addresses: {exc}")
+            self.error.setVisible(True)
+            return
+        super().accept()
+
+
 # -------------------------------------------------------------------- the window
 
 class NetworkStatusWindow(QWidget):
     closed = pyqtSignal()
 
-    def __init__(self, settings, vendor_of=None):
+    def __init__(self, settings, vendor_of=None, ip_changer=None):
+        """ip_changer: has quick_set_static(name, values), quick_set_dhcp(name) and ip_presets(); the main window."""
         self._settings = settings
+        self._ip_changer = ip_changer
+        self._adapters = []  # the last snapshot's
         self._on_top = settings.value("status_window_on_top", True, type=bool)
         super().__init__(None, self._flags())
         self.setWindowTitle("Network Status")
@@ -321,6 +444,17 @@ class NetworkStatusWindow(QWidget):
         self.pin_button.setFixedSize(24, 24)
         self.pin_button.setToolTip("Keep this window above all others")
         self.pin_button.toggled.connect(self._set_on_top)
+        self.static_button = QToolButton()
+        self.static_button.setText("Static")
+        self.static_button.clicked.connect(self._static_clicked)
+        self.dhcp_button = QToolButton()
+        self.dhcp_button.setText("DHCP")
+        self.dhcp_button.clicked.connect(self._dhcp_clicked)
+        for button in (self.static_button, self.dhcp_button):
+            button.setFixedHeight(24)
+            button.setObjectName("ipModeOff")
+            button.setEnabled(False)
+            button.setVisible(self._ip_changer is not None)
         self.close_button = QToolButton()
         self.close_button.setText("✕")
         self.close_button.setFixedSize(24, 24)
@@ -328,6 +462,9 @@ class NetworkStatusWindow(QWidget):
         self.close_button.clicked.connect(self.close)
         header.addWidget(title)
         header.addStretch(1)
+        header.addWidget(self.static_button)
+        header.addWidget(self.dhcp_button)
+        header.addSpacing(4)
         header.addWidget(self.pin_button)
         header.addWidget(self.close_button)
         self.header.installEventFilter(self)
@@ -342,6 +479,13 @@ class NetworkStatusWindow(QWidget):
         internet.addWidget(self.internet_light)
         internet.addWidget(self.internet_label, 1)
         layout.addLayout(internet)
+        self.note = QLabel()  # what a Static or DHCP click did, for a few seconds
+        self.note.setWordWrap(True)
+        self.note.setVisible(False)
+        layout.addWidget(self.note)
+        self._note_timer = QTimer(self)
+        self._note_timer.setSingleShot(True)
+        self._note_timer.timeout.connect(lambda: self.note.setVisible(False))
 
         self.cards_layout = QVBoxLayout()
         self.cards_layout.setSpacing(8)
@@ -360,6 +504,13 @@ class NetworkStatusWindow(QWidget):
             QLabel#statusCardTitle {{ font-weight: 600; }}
             QLabel#statusTag {{ color: {c["accent"]}; border: 1px solid {c["accent"]}; border-radius: 4px;
                                 padding: 0 4px; font-size: 8pt; }}
+            QToolButton#ipModeOn {{ background: {c["accent"]}; color: {c["accent_text"]}; border: 1px solid
+                                    {c["accent"]}; border-radius: 5px; padding: 0 7px; font-weight: 600; }}
+            QToolButton#ipModeOff {{ background: transparent; color: {c["muted"]}; border: 1px solid {c["border"]};
+                                     border-radius: 5px; padding: 0 7px; }}
+            QToolButton#ipModeOff:hover {{ border-color: {c["border_strong"]}; color: {c["text"]}; }}
+            QToolButton#ipModeOn:disabled, QToolButton#ipModeOff:disabled {{ color: {c["muted"]};
+                                     background: transparent; border-color: {c["border"]}; }}
         """)
         self.pin_button.setIcon(icons.icon("pin", c["muted"], c["accent"]))
 
@@ -371,6 +522,82 @@ class NetworkStatusWindow(QWidget):
                 self._restyle()
             finally:
                 self._restyling = False
+
+    # ---------------------------------------------------------------- quick IP change
+
+    def _show_ip_mode(self):
+        target = change_target(self._adapters)
+        static = target is not None and not target.dhcp
+        for button, on in ((self.static_button, static), (self.dhcp_button, target is not None and not static)):
+            button.setEnabled(target is not None)
+            name = "ipModeOn" if on else "ipModeOff"
+            if button.objectName() != name:
+                button.setObjectName(name)
+                button.style().unpolish(button)
+                button.style().polish(button)
+        if target is None:
+            tip = "No Ethernet or Wi-Fi connection to change"
+            self.static_button.setToolTip(tip)
+            self.dhcp_button.setToolTip(tip)
+            return
+        address = target.addresses[0][0] if target.addresses else "no address"
+        self.static_button.setToolTip(
+            f"<b>{target.name}</b> has a fixed address ({address}). Click to change it." if static
+            else f"Give <b>{target.name}</b> a fixed (static) IP address")
+        self.dhcp_button.setToolTip(
+            f"<b>{target.name}</b> gets its address by DHCP ({address})" if not static
+            else f"Set <b>{target.name}</b> to get its address by DHCP")
+
+    def beside(self, size):
+        """Where a window of this size goes next to this one without covering it: to the left, else the right,
+        else below or above; kept on the screen."""
+        frame = self.frameGeometry()
+        screen = (self.screen() or QGuiApplication.primaryScreen()).availableGeometry()
+        gap = 8
+        top = min(max(frame.top(), screen.top()), screen.bottom() - size.height())
+        left = min(max(frame.left(), screen.left()), screen.right() - size.width())
+        for x, y in ((frame.left() - gap - size.width(), top), (frame.right() + gap, top),
+                     (left, frame.bottom() + gap), (left, frame.top() - gap - size.height())):
+            if (screen.left() <= x and x + size.width() <= screen.right() + 1
+                    and screen.top() <= y and y + size.height() <= screen.bottom() + 1):
+                return QPoint(x, y)
+        return QPoint(frame.left() - gap - size.width(), top)  # no room anywhere: at least not on top of it
+
+    def _say(self, text, role="muted"):
+        self.note.setText(text)
+        self.note.setStyleSheet(f"color: {theme.colors()[role]};")
+        self.note.setVisible(True)
+        self._note_timer.start(8000)
+
+    def _static_clicked(self):
+        target = change_target(self._adapters)
+        if target is None or self._ip_changer is None:
+            return
+        adapters = [status for status in self._adapters if status.kind != data.VPN]
+        dialog = StaticIpDialog(self, adapters, target, self._ip_changer.ip_presets())
+        if self._on_top:  # or this window, always on top, covers it
+            dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        dialog.adjustSize()
+        dialog.move(self.beside(dialog.frameGeometry().size()))
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        adapter, values = dialog.adapter(), dialog.values
+        if self._ip_changer.quick_set_static(adapter.name, values):
+            self._say(f"Setting {adapter.name} to {values['ip']}: approve the administrator prompt.")
+        else:
+            self._say(f"Could not change {adapter.name}.", "error")
+
+    def _dhcp_clicked(self):
+        target = change_target(self._adapters)
+        if target is None or self._ip_changer is None:
+            return
+        if target.dhcp:
+            self._say(f"{target.name} already gets its address by DHCP.")
+            return
+        if self._ip_changer.quick_set_dhcp(target.name):
+            self._say(f"Setting {target.name} to DHCP: approve the administrator prompt.")
+        else:
+            self._say(f"Could not change {target.name}.", "error")
 
     def eventFilter(self, watched, event):
         if (watched is self.header and event.type() == QEvent.Type.MouseButtonPress
@@ -425,6 +652,8 @@ class NetworkStatusWindow(QWidget):
 
     def _show_snapshot(self, snapshot):
         now = time.monotonic()
+        self._adapters = list(snapshot.adapters)
+        self._show_ip_mode()
         if snapshot.problem:
             self.internet_light.set_role("error")
             self.internet_label.setText(snapshot.problem)

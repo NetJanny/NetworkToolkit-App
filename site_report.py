@@ -3,12 +3,26 @@
 Never give this passwords, logins or pictures: it is meant to be handed over.
 """
 
+import base64
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from html import escape
 
 COLORS = {"online": "#1e7e34", "warning": "#b36b00", "error": "#c62828", "muted": "#5f6368"}
+DEFAULT_FILE_PATTERN = "Network report - {site} {date}"
+_LOGO_RE = re.compile(r'src="data:image/png;base64,([A-Za-z0-9+/=]+)"')
+_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+@dataclass
+class Style:
+    """How the report looks: set in Settings > Site Report."""
+    company: str = ""
+    footer: str = ""  # contact details or a disclaimer, above the last line
+    heading_color: str = ""  # "#rrggbb", or "" for the text colour
+    date_format: str = "%d %B %Y"
+    logo_png: bytes = b""
 
 
 @dataclass
@@ -52,51 +66,80 @@ def _table(section):
     return "".join(parts) + "</table>"
 
 
-def build_html(site, engineer, notes, sections, version, now=None):
+def build_html(site, engineer, notes, sections, version, now=None, style=None):
     now = now or datetime.now()
+    style = style or Style()
     title = f"Network report: {site}" if site else "Network report"
-    about = [f"Date: {now:%d %B %Y}"] + ([f"Engineer: {engineer}"] if engineer else [])
+    about = [f"Date: {now.strftime(style.date_format)}"] + ([f"Engineer: {engineer}"] if engineer else [])
+    heading = f" color: {style.heading_color};" if _COLOR_RE.match(style.heading_color or "") else ""
     parts = [
         '<!DOCTYPE html><html><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(title)}</title><style>"
         "body { font-family: 'Segoe UI', sans-serif; font-size: 10pt; color: #1b1b1f; }"
-        "h1 { font-size: 18pt; } h2 { font-size: 13pt; margin-top: 22px; } p.small { font-size: 9pt; color: #5f6368; margin-bottom: 8px; }"
+        f"h1 {{ font-size: 18pt;{heading} }} h2 {{ font-size: 13pt; margin-top: 22px;{heading} }}"
+        " p.small { font-size: 9pt; color: #5f6368; margin-bottom: 8px; }"
+        " p.company { font-size: 12pt; font-weight: bold; margin-bottom: 0; }"
         "</style></head><body>",
-        f"<h1>{escape(title)}</h1><p>{escape('  |  '.join(about))}</p>",
     ]
+    if style.logo_png:
+        logo = base64.b64encode(style.logo_png).decode("ascii")
+        parts.append(f'<p><img src="data:image/png;base64,{logo}" height="60" alt="Logo"></p>')
+    if style.company.strip():
+        parts.append(f'<p class="company">{escape(style.company.strip())}</p>')
+    parts.append(f"<h1>{escape(title)}</h1><p>{escape('  |  '.join(about))}</p>")
     if notes.strip():
         parts.append(f"<h2>Notes</h2><p>{escape(notes.strip()).replace(chr(10), '<br>')}</p>")
     for section in sections:
         when = section.collected_at
-        day = "" if when.date() == now.date() else f"{when:%d %B %Y}, "
+        day = "" if when.date() == now.date() else f"{when.strftime(style.date_format)}, "
         parts.append(f'<h2>{escape(section.title)}</h2><p class="small">Checked: {day}{when:%H:%M}</p>')
         if section.intro:
             parts.append(f"<p>{escape(section.intro)}</p>")
         if section.rows:
             parts.append(_table(section))
+    if style.footer.strip():
+        parts.append(f"<p>{escape(style.footer.strip()).replace(chr(10), '<br>')}</p>")
     parts.append(f'<p class="small">Made with Network Toolkit {escape(version)}</p></body></html>')
     return "\n".join(parts)
 
 
-def file_name(site, extension, now=None):
-    safe = re.sub(r'[<>:"/\\|?*\x00-\x1f\s]+', " ", site).strip(" .")[:60]
-    return f"Network report{' - ' + safe if safe else ''} {now or datetime.now():%Y-%m-%d}.{extension}"
+def _safe(text, limit=60):
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f\s]+', " ", str(text)).strip(" .")[:limit]
 
 
-def to_pdf(html, title):
-    """PDF bytes, A4 landscape."""
-    from PyQt6.QtCore import QBuffer, QIODevice, QMarginsF
-    from PyQt6.QtGui import QPageLayout, QPageSize, QPdfWriter, QTextDocument
+def file_name(site, extension, now=None, pattern=DEFAULT_FILE_PATTERN, engineer=""):
+    """pattern may use {site}, {date} and {engineer}. An empty one is left out with the dash before it."""
+    values = {"site": _safe(site), "engineer": _safe(engineer), "date": f"{now or datetime.now():%Y-%m-%d}"}
+    name = pattern or DEFAULT_FILE_PATTERN
+    for token, value in values.items():
+        if not value:
+            name = re.sub(r"\s*[-_]?\s*\{" + token + r"\}", "", name)
+    for token, value in values.items():
+        name = name.replace("{" + token + "}", value)
+    name = re.sub(r"\s+", " ", _safe(name, 120)).strip(" -_.")
+    return f"{name or 'Network report'}.{extension}"
+
+
+def to_pdf(html, title, page_size="A4", orientation="landscape"):
+    """PDF bytes. A logo embedded in the HTML is handed to Qt as an image of its own."""
+    from PyQt6.QtCore import QBuffer, QIODevice, QMarginsF, QUrl
+    from PyQt6.QtGui import QImage, QPageLayout, QPageSize, QPdfWriter, QTextDocument
 
     buffer = QBuffer()
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     writer = QPdfWriter(buffer)
     writer.setTitle(title)
-    writer.setPageLayout(QPageLayout(
-        QPageSize(QPageSize.PageSizeId.A4), QPageLayout.Orientation.Landscape, QMarginsF(0, 0, 0, 0),
-    ))
+    size = QPageSize.PageSizeId.Letter if page_size == "Letter" else QPageSize.PageSizeId.A4
+    turn = QPageLayout.Orientation.Portrait if orientation == "portrait" else QPageLayout.Orientation.Landscape
+    writer.setPageLayout(QPageLayout(QPageSize(size), turn, QMarginsF(0, 0, 0, 0)))
     document = QTextDocument()
+    match = _LOGO_RE.search(html)
+    if match:
+        image = QImage.fromData(base64.b64decode(match.group(1)), "PNG")
+        if not image.isNull():
+            document.addResource(QTextDocument.ResourceType.ImageResource, QUrl("report-logo"), image)
+            html = html.replace(match.group(0), 'src="report-logo"')
     document.setHtml(html)
     document.print(writer)  # adds margins and page numbers
     del writer  # finishes the file

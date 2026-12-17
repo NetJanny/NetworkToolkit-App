@@ -6,6 +6,7 @@ survives rebuilds and updates and is never shared along with the app folder.
 """
 
 import json
+import logging
 import os
 import shutil
 import sys
@@ -24,6 +25,7 @@ IP_PRESETS_PATH = os.path.join(RUNTIME_DIR, "ip_presets.json")
 SPEEDTEST_HISTORY_PATH = os.path.join(RUNTIME_DIR, "speedtest_history.json")
 UNIFI_DEVICES_PATH = os.path.join(RUNTIME_DIR, "unifi_devices.json")
 LINK_ICONS_DIR = os.path.join(RUNTIME_DIR, "link_icons")
+REPORT_LOGO_PATH = os.path.join(RUNTIME_DIR, "report_logo.png")
 TOOLS_DIR = os.path.join(RUNTIME_DIR, "tools")
 
 
@@ -72,6 +74,7 @@ def load_json(path, default):
         return default
     except (OSError, ValueError):
         # Keep a damaged file for recovery instead of overwriting it on the next save.
+        logging.getLogger("toolkit.app_paths").warning("%s is damaged; a copy was kept as .damaged", path)
         try:
             shutil.copy2(path, path + ".damaged")
         except OSError:
@@ -89,5 +92,5 @@ def save_json(path, data):
         os.replace(tmp_path, path)
         return True
     except OSError as exc:
-        print(f"Error saving {path}: {exc}")
+        logging.getLogger("toolkit.app_paths").error("Could not save %s: %s", path, exc)
         return False

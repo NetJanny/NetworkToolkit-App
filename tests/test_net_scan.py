@@ -217,6 +217,29 @@ class TableTests(unittest.TestCase):
         self.found(self.A)
         self.assertEqual(table.item(0, 5).text(), "Maker · Model X")
 
+    def test_report_device_options(self):
+        from datetime import datetime
+
+        from ui import report_data
+
+        self.found("02:00:00:00:00:01", "192.168.1.10")
+        self.found("02:00:00:00:00:02", "192.168.1.11")
+        self.window._set_online_indicator(1, "offline")
+        self.window.device_table.item(1, 7).setData(0x0100, "offline")
+        self.window._cctv_devices, self.window._scan_finished_at = {}, datetime.now()
+
+        section = report_data._devices(self.window, False, False)
+        self.assertEqual(section.headers, ["IP address", "Name", "Maker and model", "MAC address", "Status", "Open ports"])
+        self.assertEqual(len(section.rows), 2)
+
+        self.window.settings.setValue("report_device_columns", "name,status")
+        self.window.settings.setValue("report_skip_offline", True)
+        section = report_data._devices(self.window, False, True)
+        self.assertEqual(section.headers, ["IP address", "Name", "Status", "Notes"])
+        self.assertEqual([row[0] for row in section.rows], ["192.168.1.10"])
+        self.assertEqual(len(section.rows[0]), 4)
+        self.assertIn("not counting 1 offline", section.intro)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -264,6 +264,64 @@ class Wlan:
 
 # -------------------------------------------------------------------- meaning
 
+def bss_load(elements):
+    """(clients, channel busy %) from the BSS Load element, or None if the access point doesn't send it."""
+    for identifier, value in elements:
+        if identifier == 11 and len(value) >= 5:
+            return int.from_bytes(value[0:2], "little"), round(value[2] * 100 / 255)
+    return None
+
+
+def _rsn_capabilities(value):
+    """The RSN capabilities field of an RSN element, or None."""
+    offset = 6
+    for _ in range(2):  # pairwise ciphers, then key management suites
+        if offset + 2 > len(value):
+            return None
+        offset += 2 + 4 * int.from_bytes(value[offset:offset + 2], "little")
+    return int.from_bytes(value[offset:offset + 2], "little") if offset + 2 <= len(value) else None
+
+
+def features_of(elements):
+    """[(short name, meaning)] of what an access point supports, from its beacon."""
+    found = []
+    ids = {identifier for identifier, _ in elements}
+    for identifier, value in elements:
+        if identifier == 48:
+            capabilities = _rsn_capabilities(value)
+            if capabilities is not None and capabilities & 0x40:
+                found.append(("PMF required", "Protected management frames: required"))
+            elif capabilities is not None and capabilities & 0x80:
+                found.append(("PMF", "Protected management frames: supported"))
+        elif identifier == 127 and len(value) >= 3 and value[2] & 0x08:
+            found.append(("11v", "802.11v: helps devices move to a better access point"))
+        elif identifier == 255 and value[:1] == b"\x23":
+            found.append(("Wi-Fi 6", "802.11ax"))
+        elif identifier == 255 and value[:1] == b"\x6c":
+            found.append(("Wi-Fi 7", "802.11be"))
+        elif identifier == 221 and value[:4] == b"\x00\x50\xf2\x04":
+            found.append(("WPS", "Wi-Fi Protected Setup: a PIN or button can join devices"))
+    if 70 in ids:
+        found.insert(0, ("11k", "802.11k: tells devices about nearby access points"))
+    if 54 in ids:
+        found.insert(0, ("11r", "802.11r: fast roaming"))
+    return list(dict.fromkeys(found))
+
+
+def country_of(elements):
+    for identifier, value in elements:
+        if identifier == 7 and len(value) >= 2:
+            return value[:2].decode("ascii", "replace")
+    return ""
+
+
+def is_hidden(ssid, elements):
+    """True for a network that doesn't broadcast its name."""
+    if ssid.strip("\x00 "):
+        return False
+    return True
+
+
 def rate_signal(rssi):
     """(words, theme colour)"""
     for limit, words, color in ((-55, "Excellent", "online"), (-67, "Good", "online"), (-75, "Weak", "warning")):

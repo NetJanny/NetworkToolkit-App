@@ -26,6 +26,43 @@ import app_paths
 from windows_net import run_powershell_json
 
 
+IP_FIELDS = ("ip", "mask", "gateway", "dns1", "dns2")
+
+
+def clean_ip_values(values):
+    """{ip, mask, gateway, dns1, dns2} as typed -> the same, checked and tidied (a mask of "24" becomes
+    255.255.255.0). Raises ValueError saying what is wrong. They go into a script run as administrator."""
+    values = {key: str(values.get(key) or "").strip() for key in IP_FIELDS}
+    if not values["ip"] or not values["mask"]:
+        raise ValueError("IP Address and Subnet Mask are required.")
+    values["mask"] = str(ipaddress.IPv4Network(f"0.0.0.0/{values['mask'].lstrip('/')}").netmask)
+    for key in ("ip", "gateway", "dns1", "dns2"):
+        values[key] = str(ipaddress.IPv4Address(values[key])) if values[key] else ""
+    return values
+
+
+def static_commands(adapter_name, values):
+    """netsh commands giving an adapter fixed settings, from clean_ip_values()."""
+    name = adapter_name.replace('"', "")
+    commands = [
+        f'netsh interface ipv4 set address name="{name}" source=static address={values["ip"]} '
+        f'mask={values["mask"]} gateway={values["gateway"] or "none"} gwmetric=1'
+    ]
+    if values["dns1"]:
+        commands.append(f'netsh interface ipv4 set dnsservers name="{name}" source=static address={values["dns1"]} '
+                        "register=primary validate=no")
+        if values["dns2"]:
+            commands.append(f'netsh interface ipv4 add dnsservers name="{name}" address={values["dns2"]} index=2 '
+                            "validate=no")
+    return commands
+
+
+def dhcp_commands(adapter_name):
+    name = adapter_name.replace('"', "")
+    return [f'netsh interface ipv4 set address name="{name}" source=dhcp',
+            f'netsh interface ipv4 set dnsservers name="{name}" source=dhcp']
+
+
 _PRIVATE_LAN_NETWORKS = (
     ipaddress.IPv4Network("10.0.0.0/8"),
     ipaddress.IPv4Network("172.16.0.0/12"),
@@ -848,7 +885,7 @@ class IpTabMixin:
 
     # -- presets ---------------------------------------------------------------
 
-    PRESET_FIELDS = ("ip", "mask", "gateway", "dns1", "dns2")
+    PRESET_FIELDS = IP_FIELDS
 
     def _preset_edits(self):
         return dict(zip(
@@ -950,42 +987,21 @@ class IpTabMixin:
             QMessageBox.warning(self, "Invalid Input", "IP Address and Subnet Mask are required.")
             return None
         try:
-            # Accepts "255.255.255.0" or a prefix length such as "24".
-            values["mask"] = str(ipaddress.IPv4Network(f"0.0.0.0/{values['mask'].lstrip('/')}").netmask)
-            for key in ("ip", "gateway", "dns1", "dns2"):
-                values[key] = str(ipaddress.IPv4Address(values[key])) if values[key] else ""
+            return clean_ip_values(values)
         except ValueError as exc:
             QMessageBox.warning(self, "Invalid Input", f"Please check the address fields:\n{exc}")
             return None
-        return values
 
     def apply_ip_settings(self):
         # These values are written into a script that runs elevated: validate strictly.
         values = self._validated_ip_form()
         if values is None:
             return
-        ip, mask, gateway, dns1, dns2 = (values[key] for key in self.PRESET_FIELDS)
-
         iface_name = self._selected_interface_for_netsh()
-
         if not iface_name:
             QMessageBox.warning(self, "Interface Not Found", "Please choose a network interface first.")
             return
-
-        gateway_value = gateway if gateway else "none"
-        commands = [
-            f'netsh interface ipv4 set address name="{iface_name}" source=static address={ip} mask={mask} gateway={gateway_value} gwmetric=1'
-        ]
-        if dns1:
-            commands.append(
-                f'netsh interface ipv4 set dnsservers name="{iface_name}" source=static address={dns1} register=primary validate=no'
-            )
-            if dns2:
-                commands.append(
-                    f'netsh interface ipv4 add dnsservers name="{iface_name}" address={dns2} index=2 validate=no'
-                )
-
-        if self._launch_elevated_commands(commands, "Apply IP Settings"):
+        if self._launch_elevated_commands(static_commands(iface_name, values), "Apply IP Settings"):
             self.status_bar.showMessage("Approve UAC to apply IP settings.", 4500)
             self._schedule_ip_tab_refresh()
 
@@ -995,13 +1011,27 @@ class IpTabMixin:
             QMessageBox.warning(self, "Interface Not Found", "Please choose a network interface first.")
             return
 
-        commands = [
-            f'netsh interface ipv4 set address name="{iface_name}" source=dhcp',
-            f'netsh interface ipv4 set dnsservers name="{iface_name}" source=dhcp',
-        ]
-        if self._launch_elevated_commands(commands, "Set DHCP"):
+        if self._launch_elevated_commands(dhcp_commands(iface_name), "Set DHCP"):
             self.status_bar.showMessage("Approve UAC to switch interface to DHCP.", 4500)
             self._schedule_ip_tab_refresh()
+
+    # -- quick changes from the Network Status window -----------------------------
+
+    def quick_set_static(self, adapter_name, values):
+        """values from clean_ip_values(). True once the admin prompt is showing."""
+        if self._launch_elevated_commands(static_commands(adapter_name, values), "Static IP"):
+            self._schedule_ip_tab_refresh()
+            return True
+        return False
+
+    def quick_set_dhcp(self, adapter_name):
+        if self._launch_elevated_commands(dhcp_commands(adapter_name), "DHCP"):
+            self._schedule_ip_tab_refresh()
+            return True
+        return False
+
+    def ip_presets(self):
+        return list(getattr(self, "_presets", []))
 
     def _launch_elevated_commands(self, commands, title):
         """Returns the process showing the admin prompt (it ends with an error if refused), or False."""

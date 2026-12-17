@@ -23,6 +23,8 @@ from ui.unifi_tab import UnifiTabMixin
 from scanner_workers import stop_all_threads
 from ui import help_text, theme, tutorial
 from ui.widgets import HelpIcon
+import app_settings
+import diagnostics
 
 from app_paths import (
     APP_NAME,
@@ -33,6 +35,12 @@ from app_paths import (
     prepare_runtime_dir,
     save_json,
 )
+
+
+log = diagnostics.logger("app")
+
+# Every tab is laid out to fit this (the inside of the window), and grows from there.
+MINIMUM_SIZE = (1117, 637)
 
 
 class NetworkScannerApp(
@@ -47,13 +55,14 @@ class NetworkScannerApp(
         self.oui_dict = {}
         import threading
         threading.Thread(target=self._load_oui_background, daemon=True).start()
-        self.max_threads = self.settings.value("max_threads", 10, type=int)
-        self.ports_list = self.settings.value(
-            "ports_list", "22,23,25,53,80,110,135,139,143,443,445,993,995,3389", type=str
-        )
-        self.chunk_size = self.settings.value("chunk_size", 50, type=int)
-        self.strip_localdomain = self.settings.value("strip_localdomain", True, type=bool)
-        self.auto_port_scan = self.settings.value("auto_port_scan", True, type=bool)
+        self.max_threads = app_settings.get(self.settings, "max_threads")
+        self.ports_list = app_settings.get(self.settings, "ports_list")
+        self.chunk_size = app_settings.get(self.settings, "chunk_size")
+        self.strip_localdomain = app_settings.get(self.settings, "strip_localdomain")
+        self.auto_port_scan = app_settings.get(self.settings, "auto_port_scan")
+        # Set by Settings > Reset: closing must not save the window and columns again.
+        self._discard_layout_on_close = False
+        app_settings.apply(self.settings)
         self.hostname_cache = self.load_hostname_cache()
         self.mono_font = QFont("Consolas")
         self.mono_font.setStyleHint(QFont.StyleHint.Monospace)
@@ -94,14 +103,16 @@ class NetworkScannerApp(
             995: "pop3s",
             3389: "rdp",
         }
+        self._base_port_names = dict(self.common_port_names)
+        self.apply_port_names()
 
         geometry = self.settings.value("geometry")
         if geometry:
             self.restoreGeometry(geometry)
         else:
-            self.resize(780, 540)
+            self.resize(*MINIMUM_SIZE)
 
-        self.setMinimumSize(760, 420)
+        self.setMinimumSize(*self._minimum_size())
 
         self._setup_ui()
         self.load_table_settings()
@@ -109,16 +120,14 @@ class NetworkScannerApp(
         QApplication.instance().styleHints().colorSchemeChanged.connect(self._on_windows_theme_changed)
 
     def closeEvent(self, a0):
-        self.settings.setValue("geometry", self.saveGeometry())
-        self.settings.setValue("max_threads", self.max_threads)
-        self.settings.setValue("ports_list", self.ports_list)
-        self.settings.setValue("chunk_size", self.chunk_size)
-        self.settings.setValue("strip_localdomain", self.strip_localdomain)
-        self.settings.setValue("auto_port_scan", self.auto_port_scan)
-        self.settings.setValue("status_window_open", self.status_button.isChecked())
-        self.save_table_settings()
+        # The other settings are saved as soon as they are changed.
+        if not self._discard_layout_on_close:
+            self.settings.setValue("geometry", self.saveGeometry())
+            self.settings.setValue("status_window_open", self.status_button.isChecked())
+            self.save_table_settings()
         self.save_hostname_cache()
         self._shutdown_background_work()
+        log.info("Closed")
         if a0 is not None:
             a0.accept()
 
@@ -151,6 +160,7 @@ class NetworkScannerApp(
         self.dhcp_server_tool.shutdown()
         self.syslog_tool.shutdown()
         self.traffic_tool.shutdown()
+        self.wifi_tool.shutdown()
         self.line_tool.shutdown()
         self.updates_card.shutdown()
 
@@ -220,11 +230,18 @@ class NetworkScannerApp(
         self.network_tools_tab.setObjectName("tabPage")
         self.settings_tab = QWidget()
         self.settings_tab.setObjectName("tabPage")
+        # Filled once the tools exist (see _build_network_tools_tab).
+        self.live_network_page = QWidget()
+        self.live_network_page.setObjectName("tabPage")
+        self.wifi_page = QWidget()
+        self.wifi_page.setObjectName("tabPage")
 
         self.tabs.addTab(self.net_scan_tab, "Net Scan")
         self.tabs.addTab(self.cctv_tab, "CCTV")
         self.tabs.addTab(self.unifi_tab, "UniFi")
         self.tabs.addTab(self.network_tools_tab, "Network Tools")
+        self.tabs.addTab(self.live_network_page, "Live Network")
+        self.tabs.addTab(self.wifi_page, "Wi-Fi")
         self.tabs.addTab(self.ip_tab, "IP Settings")
         self.tabs.addTab(self.settings_tab, "Settings")
         self._tab_help = {
@@ -232,6 +249,8 @@ class NetworkScannerApp(
             self.cctv_tab: help_text.CCTV,
             self.unifi_tab: help_text.UNIFI,
             self.network_tools_tab: help_text.NETWORK_TOOLS,
+            self.live_network_page: help_text.LIVE_NETWORK,
+            self.wifi_page: help_text.WIFI,
             self.ip_tab: help_text.IP_SETTINGS,
             self.settings_tab: help_text.SETTINGS,
         }
@@ -266,6 +285,8 @@ class NetworkScannerApp(
         if status_bar is None:
             raise RuntimeError("Failed to create status bar")
         self.status_bar: QStatusBar = status_bar
+        # What the user is told is also what the log needs, at the Normal level.
+        self.status_bar.messageChanged.connect(lambda text: text and log.info("Status: %s", text))
         self.status_bar.showMessage("Ready")
 
         self.progress_bar = QProgressBar()
@@ -283,7 +304,7 @@ class NetworkScannerApp(
     def _toggle_status_window(self, on):
         if on:
             if self.status_window is None:
-                self.status_window = NetworkStatusWindow(self.settings, self._vendor_of)
+                self.status_window = NetworkStatusWindow(self.settings, self._vendor_of, self)
                 self.status_window.closed.connect(lambda: self.status_button.setChecked(False))
             self.status_window.present(self)
         elif self.status_window is not None and self.status_window.isVisible():
@@ -358,8 +379,38 @@ class NetworkScannerApp(
                     vendor = row["Organization Name"]
                     oui_dict[oui] = vendor
         except FileNotFoundError:
-            print(f"{oui_path} not found")
+            log.error("%s not found: devices will show no maker", oui_path)
         return oui_dict
+
+    def _minimum_size(self):
+        """MINIMUM_SIZE, unless the screen is smaller: then as much of it as there is."""
+        screen = self.screen() or QApplication.primaryScreen()
+        width, height = MINIMUM_SIZE
+        if screen is not None:
+            room = screen.availableGeometry()
+            frame = 40  # title bar and borders
+            width, height = min(width, room.width() - 16), min(height, room.height() - frame)
+        return width, height
+
+    def apply_port_names(self):
+        """The built-in port names plus the user's own from Settings."""
+        self.common_port_names = {
+            **self._base_port_names, **app_settings.parse_port_names(app_settings.get(self.settings, "port_names")),
+        }
+
+    def show_crash_notice(self, text):
+        """An unexpected error was logged: say so once a session, without stopping the app."""
+        if getattr(self, "_crash_notice_shown", False):
+            self.status_bar.showMessage(f"Unexpected error: {text} (saved to the log)", 8000)
+            return
+        self._crash_notice_shown = True
+        from PyQt6.QtWidgets import QMessageBox
+
+        QMessageBox.warning(
+            self, "Unexpected Error",
+            f"Something went wrong:\n{text}\n\nThe details were saved to the log. The app will keep running; "
+            "if something looks wrong, restart it.\n\nTo report it, use Settings > Diagnostics > Export Support Bundle.",
+        )
 
 
 def _set_windows_app_identity():
@@ -388,12 +439,18 @@ def main():
     # Theme is applied before any widget exists so everything is built styled.
     prepare_runtime_dir()
     startup_settings = QSettings(SETTINGS_PATH, QSettings.Format.IniFormat)
+    diagnostics.start(app_settings.get(startup_settings, "log_level"))
+    import platform
+    from version import APP_VERSION
+
+    log.info("Network Toolkit %s started on %s", APP_VERSION, platform.platform())
     theme.apply_theme(
         startup_settings.value("theme", theme.DEFAULT_THEME, type=str),
         app,
         use_system_accent=startup_settings.value("use_system_accent", True, type=bool),
     )
     window = NetworkScannerApp()
+    diagnostics.start(app_settings.get(window.settings, "log_level"), on_crash=window.show_crash_notice)
     window.show()
     QTimer.singleShot(400, window.show_tutorial_on_first_start)  # once the window has been laid out
     if window.settings.value("status_window_open", False, type=bool):

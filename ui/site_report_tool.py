@@ -18,9 +18,31 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+import app_paths
+import app_settings
+import diagnostics
 import site_report
 from ui import theme
 from version import APP_VERSION
+
+log = diagnostics.logger(__name__)
+
+
+def report_style(settings):
+    """The look chosen in Settings > Site Report."""
+    try:
+        with open(app_paths.REPORT_LOGO_PATH, "rb") as handle:
+            logo = handle.read()
+    except OSError:
+        logo = b""
+    get = lambda key: app_settings.get(settings, key)  # noqa: E731
+    return site_report.Style(
+        company=get("report_company"),
+        footer=get("report_footer"),
+        heading_color=get("report_heading_color"),
+        date_format=app_settings.DATE_FORMATS[get("report_date_format")][1],
+        logo_png=logo,
+    )
 
 
 class SiteReportTool(QWidget):
@@ -60,8 +82,10 @@ class SiteReportTool(QWidget):
         self._checks = {}  # section key -> QCheckBox
         self.serials = QCheckBox("Serial numbers")
         self.serials.setToolTip("Add the cameras' serial numbers to the camera list")
+        self.serials.setChecked(app_settings.get(settings, "report_serials"))
         self.device_notes = QCheckBox("Net Scan notes")
         self.device_notes.setToolTip("Add your own notes from the Net Scan list. Read them through first.")
+        self.device_notes.setChecked(app_settings.get(settings, "report_notes"))
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
@@ -89,6 +113,14 @@ class SiteReportTool(QWidget):
         super().hideEvent(event)
         self._timer.stop()
 
+    def _ticked_by_default(self, key):
+        from ui.report_data import NOT_TICKED_BY_DEFAULT
+
+        chosen = app_settings.get(self._settings, "report_sections")
+        if chosen == "*":
+            return key not in NOT_TICKED_BY_DEFAULT
+        return key in chosen.split(",")
+
     def refresh(self):
         sections = self._collect(False, False)
         for position, section in enumerate(sections):
@@ -98,7 +130,8 @@ class SiteReportTool(QWidget):
                 self._grid.addWidget(check, position // 3, position % 3)
             available = section.collected_at is not None
             if available and not check.isEnabled() or not check.text():
-                check.setChecked(available)  # ticked once, when it first has something
+                # Ticked once, when it first has something, if Settings says so.
+                check.setChecked(available and self._ticked_by_default(section.key))
             check.setEnabled(available)
             check.setText(section.title)
             check.setToolTip(f"Checked at {section.collected_at:%H:%M}" if available else "Nothing to include yet")
@@ -114,31 +147,54 @@ class SiteReportTool(QWidget):
             if section.collected_at is not None and self._checks[section.key].isChecked()
         ]
         site, engineer = self.site.text().strip(), self.engineer.text().strip()
-        html = site_report.build_html(site, engineer, self.notes.toPlainText(), chosen, APP_VERSION)
+        html = site_report.build_html(site, engineer, self.notes.toPlainText(), chosen, APP_VERSION,
+                                      style=report_style(self._settings))
         return f"Network report: {site}" if site else "Network report", html
+
+    def _start_folder(self):
+        for folder in (app_settings.get(self._settings, "report_default_folder"),
+                       self._settings.value("report_folder", "", type=str)):
+            if folder and os.path.isdir(folder):
+                return folder
+        return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+
+    def _encode(self, kind, title, html):
+        if kind == "html":
+            return html.encode("utf-8")
+        get = lambda key: app_settings.get(self._settings, key)  # noqa: E731
+        return site_report.to_pdf(html, title, get("report_page_size"), get("report_orientation"))
 
     def save(self, kind):
         self.refresh()
-        folder = self._settings.value("report_folder", "", type=str)
-        if not os.path.isdir(folder):
-            folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+        pattern = app_settings.get(self._settings, "report_file_pattern")
+        name = site_report.file_name(self.site.text(), kind, pattern=pattern, engineer=self.engineer.text())
         path, _ = QFileDialog.getSaveFileName(
-            self, "Save Site Report", os.path.join(folder, site_report.file_name(self.site.text(), kind)),
+            self, "Save Site Report", os.path.join(self._start_folder(), name),
             "PDF (*.pdf)" if kind == "pdf" else "HTML page (*.html)",
         )
         if not path:
             return
         self._settings.setValue("report_folder", os.path.dirname(path))
         self._settings.setValue("report_engineer", self.engineer.text().strip())
+        files = [(path, kind)]
+        if app_settings.get(self._settings, "report_save_both"):
+            other = "html" if kind == "pdf" else "pdf"
+            files.append((os.path.splitext(path)[0] + "." + other, other))
+        paths = [target for target, _ in files]
         try:
             title, html = self.build()
-            data = site_report.to_pdf(html, title) if kind == "pdf" else html.encode("utf-8")
-            with open(path, "wb") as handle:
-                handle.write(data)
+            for target, target_kind in files:
+                data = self._encode(target_kind, title, html)
+                with open(target, "wb") as handle:
+                    handle.write(data)
         except OSError as exc:
+            log.error("Could not save the site report to %s: %s", path, exc)
             QMessageBox.critical(self, "Save Failed", f"Could not save the report:\n{exc}")
             return
-        self._show_message(f"Report saved to {path}", 6000)
-        reply = QMessageBox.question(self, "Report Saved", "The report has been saved.\n\nOpen it now?")
-        if reply == QMessageBox.StandardButton.Yes:
+        self._show_message(f"Report saved to {' and '.join(paths)}", 6000)
+        after = app_settings.get(self._settings, "report_after_save")
+        if after == "ask":
+            reply = QMessageBox.question(self, "Report Saved", "The report has been saved.\n\nOpen it now?")
+            after = "open" if reply == QMessageBox.StandardButton.Yes else "nothing"
+        if after == "open":
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))

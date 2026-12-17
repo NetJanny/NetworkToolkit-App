@@ -10,7 +10,10 @@ import time
 from PyQt6 import QtCore
 from PyQt6.QtCore import pyqtSignal
 
+import diagnostics
 import npcap
+
+log = diagnostics.logger(__name__)
 
 
 # QThread objects must outlive the OS thread they run. If the last Python reference
@@ -80,6 +83,7 @@ class TaskWorker(QtCore.QThread):
         try:
             self._job(self)
         except Exception as exc:
+            log.exception("Background task failed")
             error = str(exc) or type(exc).__name__
         self.done.emit(error)
 
@@ -132,6 +136,7 @@ class ArpScanWorker(QtCore.QThread):
                 try:
                     self.arp_scan(network, scanned_count)
                 except Exception as exc:
+                    log.exception("ARP scan of %s failed", network)
                     self.status_update.emit(f"ARP scan warning on {network}: {exc}")
                 scanned_count += host_count(network)
             if not self._stop_requested and self._emitted_ips:
@@ -150,6 +155,8 @@ class ArpScanWorker(QtCore.QThread):
         """{ip: sorted MACs} of the addresses found that more than one device answers for.
         Needs Npcap, and only works on this PC's own networks."""
         shared = {}
+        if not self.USE_NPCAP:
+            return shared
         try:
             available = [adapter for adapter in npcap.adapters() if adapter.connected]
             own = {adapter.mac.hex(":").upper() for adapter in available if adapter.mac}
@@ -174,7 +181,7 @@ class ArpScanWorker(QtCore.QThread):
                         if len(macs) > 1:
                             shared[ip] = sorted(macs)
         except Exception:  # no Npcap, or an adapter it can't use: the scan itself still counts
-            pass
+            log.debug("IP conflict check skipped", exc_info=True)
         return shared
 
     # Raw ARP requests are cheap: send this many, then listen for RAW_ARP_TIMEOUT. The gap
@@ -183,6 +190,7 @@ class ArpScanWorker(QtCore.QThread):
     RAW_ARP_TIMEOUT = 1.5
     RAW_ARP_GAP = 0.001
     PING_SWEEP_MAX_WORKERS = 64
+    USE_NPCAP = True  # Settings > Diagnostics can turn raw ARP off
 
     def arp_scan(self, network, scanned_so_far):
         net = ipaddress.IPv4Network(network, strict=False)
@@ -191,18 +199,26 @@ class ArpScanWorker(QtCore.QThread):
             self.status_update.emit(f"No usable hosts found in {network}.")
             return
 
+        if not self.USE_NPCAP:
+            self.status_update.emit("Npcap is turned off in Settings; using compatibility scan (ping + ARP table).")
+            log.info("Scanning %s without Npcap (turned off in Settings)", network)
+            self.compatibility_scan(network, scanned_so_far)
+            return
         if self._prefer_compatibility_scan():
             self.status_update.emit(
                 "Wi-Fi adapter detected; using compatibility scan (ping + ARP table)."
             )
+            log.info("Scanning %s without Npcap (Wi-Fi adapter)", network)
             self.compatibility_scan(network, scanned_so_far)
             return
+        log.info("Scanning %s with raw ARP (%d addresses, listening %.1f s)", network, len(hosts), self.RAW_ARP_TIMEOUT)
 
         # Phase 1 (first half of the progress bar): raw ARP broadcast.
         half = len(hosts) // 2
         try:
             self._raw_arp_pass(network, hosts, scanned_so_far, half)
         except Exception as exc:
+            log.warning("Raw ARP failed on %s, using compatibility scan", network, exc_info=True)
             self.status_update.emit(
                 f"Raw ARP probing failed on {network} ({exc}); switching to compatibility mode."
             )
@@ -238,6 +254,7 @@ class ArpScanWorker(QtCore.QThread):
             try:
                 return start(npcap.find_adapter(self.iface))
             except npcap.NpcapError as exc:
+                log.warning("Selected adapter %s could not be used: %s", self.iface, exc)
                 self.status_update.emit(
                     f"Selected interface scan failed ({exc}); retrying with auto-selected adapter."
                 )
@@ -614,6 +631,8 @@ class PortScanWorker(QtCore.QThread):
             self.scan_finished.emit()
             return
 
+        log.info("Port scan of %d devices: ports %s, %d threads, %.1f s timeout",
+                 len(self.selected_indices), ",".join(map(str, self.ports_list)), self.max_threads, self.PORT_TIMEOUT)
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=self.max_threads)
         ping_futures = {
             executor.submit(self.quick_ping_online, self.devices[idx]["ip"]): idx
@@ -637,7 +656,7 @@ class PortScanWorker(QtCore.QThread):
                     online = bool(future.result())
                 except Exception as e:
                     online = False
-                    print(f"Error pinging {ip}: {e}")
+                    log.warning("Ping check of %s failed: %s", ip, e)
 
                 if self._stop_requested:
                     continue
@@ -660,7 +679,7 @@ class PortScanWorker(QtCore.QThread):
                     if not self._stop_requested:
                         self.device_updated.emit(idx, future.result())
                 except Exception as e:
-                    print(f"Error scanning {ip}: {e}")
+                    log.warning("Port scan of %s failed: %s", ip, e)
         finally:
             if not self._stop_requested:
                 executor.shutdown(wait=True)

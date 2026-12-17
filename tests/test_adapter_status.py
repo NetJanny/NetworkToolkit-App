@@ -41,6 +41,27 @@ class AdapterStatusTests(unittest.TestCase):
         self.assertEqual(status.ping_summary([2.0, None, 4.0, 6.0]), (6.0, 4.0, 25))
         self.assertEqual(status.ping_summary([]), (None, None, 0))
 
+    def test_internet_is_checked_again_soon_after_a_change(self):
+        clock = [100.0]
+        monitor = status.Monitor(clock=lambda: clock[0])
+        try:
+            due = monitor._due
+            due[("internet", 3)] = due[("internet", "all")] = 105.0
+            monitor._store(("ping", 3), 1.0)
+            monitor._store(("ping", 3), 2.0)
+            self.assertEqual(due[("internet", 3)], 105.0)  # nothing changed
+            monitor._store(("ping", 3), None)  # the router stopped answering
+            self.assertEqual((due[("internet", 3)], due[("internet", "all")]), (100.0, 100.0))
+            due[("internet", "all")] = 105.0
+            monitor._store(("internet", "all"), None)  # lost: look again in 2 s, not 5
+            self.assertEqual(due[("internet", "all")], 100.0 + status.LOST_SECONDS)
+            self.assertIs(monitor._internet["all"], False)
+            due[("internet", "all")] = 105.0
+            monitor._store(("internet", "all"), 12.0)
+            self.assertEqual(due[("internet", "all")], 105.0)  # back: the usual pace again
+        finally:
+            monitor.close()
+
     def test_rates_come_from_counter_changes(self):
         monitor = status.Monitor(clock=lambda: 0.0)
         raw = adapter(6)

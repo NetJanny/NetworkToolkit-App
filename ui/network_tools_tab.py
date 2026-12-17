@@ -34,9 +34,9 @@ from ui.site_report_tool import SiteReportTool
 from ui.speedtest_tool import SpeedtestTool
 from ui.syslog_tool import SyslogTool
 from ui.trace_tool import TraceTool
-from ui.traffic_watch_tool import TrafficWatchTool
+from ui.live_network_tab import LiveNetworkTab
 from ui.web_links_tool import WebLinksTool
-from ui.wifi_tool import WifiTool
+from ui.wifi_tab import WifiTab
 from ui.widgets import NoWheelComboBox, RecentCombo, ResultTable, TargetPicker, add_card_help
 
 
@@ -213,20 +213,25 @@ class NetworkToolsTabMixin:
         make_tool_box("dns", "DNS Lookup").addWidget(self.dns_tool)
         self.line_tool = LineQualityTool(self.mono_font, self._set_tools_message, self.settings)
         make_tool_box("line", "Link && Line Quality").addWidget(self.line_tool)
-        self.traffic_tool = TrafficWatchTool(
+        # Live Network has a tab of its own; the site report still knows it as traffic_tool.
+        self.live_network_tab = self.traffic_tool = LiveNetworkTab(
             self.mono_font, self._set_tools_message, lambda: self._connected_adapters(wireless=True),
-            self._vendor_of, lambda: dict(self._scanned_devices()),
+            self._vendor_of, lambda: dict(self._scanned_devices()), self._gateways_of,
         )
-        make_tool_box("traffic", "Traffic Watch (loops, storms, STP)").addWidget(self.traffic_tool)
+        live_layout = QVBoxLayout(self.live_network_page)
+        live_layout.setContentsMargins(0, 0, 0, 0)
+        live_layout.addWidget(self.live_network_tab)
 
         # ---- Speed test ----
         speed_layout = make_tool_box("speed", "Internet Speed Test")
         self.speedtest_tool = SpeedtestTool(self.mono_font, self._set_tools_message)
         speed_layout.addWidget(self.speedtest_tool)
 
-        # ---- Wi-Fi ----
-        self.wifi_tool = WifiTool(self.mono_font, self._set_tools_message)
-        make_tool_box("wifi", "Wi-Fi Info").addWidget(self.wifi_tool)
+        # ---- Wi-Fi: a tab of its own; the site report knows it as wifi_tool ----
+        self.wifi_tab = self.wifi_tool = WifiTab(self.mono_font, self._set_tools_message, self._vendor_of)
+        wifi_layout = QVBoxLayout(self.wifi_page)
+        wifi_layout.setContentsMargins(0, 0, 0, 0)
+        wifi_layout.addWidget(self.wifi_tab)
 
         # ---- CIDR ----
         cidr_layout = make_tool_box("cidr", "CIDR / Subnet Converter")
@@ -288,6 +293,11 @@ class NetworkToolsTabMixin:
 
     def _vendor_of(self, mac):
         return self.oui_dict.get(mac.upper().replace(":", "")[:6], "Unknown")
+
+    def _gateways_of(self, adapter_name):
+        """The router addresses an adapter uses."""
+        data = getattr(self, "_windows_interface_inventory", {}).get(adapter_name, {})
+        return [part.strip() for part in str(data.get("gateway") or "").split(",") if part.strip()]
 
     def _connected_adapters(self, wireless=False):
         """Names of the connected adapters, wired only or Wi-Fi too; physical ones if there are any."""
@@ -382,14 +392,13 @@ class NetworkToolsTabMixin:
     # Most used tools first, the occasional ones (switch port, temporary DHCP server) last.
     TOOLS_LAYOUTS = {
         1: [[("check", 1)], [("speed", 1)], [("ping", 1)], [("trace", 1)], [("dns", 1)], [("line", 1)],
-            [("traffic", 1)], [("wifi", 1)], [("dhcp", 1)], [("cidr", 1)], [("report", 1)], [("links", 1)],
+            [("dhcp", 1)], [("cidr", 1)], [("report", 1)], [("links", 1)],
             [("lldp", 1)], [("dhcp_server", 1)], [("syslog", 1)]],
-        2: [[("check", 1), ("ping", 1)], [("speed", 2)], [("trace", 1), ("dns", 1)], [("line", 2)], [("traffic", 2)],
-            [("wifi", 2)], [("dhcp", 1), ("cidr", 1)], [("report", 2)], [("links", 2)], [("lldp", 1), ("dhcp_server", 1)],
+        2: [[("check", 1), ("ping", 1)], [("speed", 2)], [("trace", 1), ("dns", 1)], [("line", 2)],
+            [("dhcp", 1), ("cidr", 1)], [("report", 2)], [("links", 2)], [("lldp", 1), ("dhcp_server", 1)],
             [("syslog", 2)]],
         3: [[("check", 1), ("speed", 2)], [("ping", 1), ("trace", 1), ("dns", 1)], [("line", 2), ("dhcp", 1)],
-            [("traffic", 2), ("cidr", 1)], [("wifi", 2), ("links", 1)], [("report", 2), ("lldp", 1)],
-            [("dhcp_server", 1), ("syslog", 2)]],
+            [("report", 2), ("links", 1)], [("cidr", 1), ("lldp", 1), ("dhcp_server", 1)], [("syslog", 3)]],
     }
 
     def _update_network_tools_layouts(self):
@@ -399,8 +408,7 @@ class NetworkToolsTabMixin:
             return
         margins = grid.contentsMargins()
         usable = self.network_tools_tab.width() - margins.left() - margins.right() - 24  # scrollbar allowance
-        spacing = grid.horizontalSpacing()
-        columns = max(1, min(self.TOOLS_MAX_COLUMNS, (usable + spacing) // (self.TOOLS_CARD_MIN_WIDTH + spacing)))
+        columns = self._tools_columns_that_fit(usable, grid.horizontalSpacing())
         if columns == self.tools_grid_columns:
             return
         self.tools_grid_columns = columns
@@ -419,6 +427,20 @@ class NetworkToolsTabMixin:
         for row in range(grid.rowCount()):
             grid.setRowStretch(row, 0)
         grid.setRowStretch(len(rows) - 1, 1)
+
+    def _tools_columns_that_fit(self, usable, spacing):
+        """The most columns (up to 3) in which every card gets at least the width it needs.
+        Cards differ (Ping Diagnostics needs more than most), and so do fonts and Windows text sizes."""
+        for columns in range(self.TOOLS_MAX_COLUMNS, 1, -1):
+            cell = (usable - spacing * (columns - 1)) / columns
+            if cell < self.TOOLS_CARD_MIN_WIDTH:
+                continue
+            if all(
+                self.tools_cards[key].minimumSizeHint().width() <= cell * span + spacing * (span - 1)
+                for row in self.TOOLS_LAYOUTS[columns] for key, span in row
+            ):
+                return columns
+        return 1
 
     def _scanned_devices(self):
         """[(ip, hostname)] for every device in the Net Scan table, in IP order."""

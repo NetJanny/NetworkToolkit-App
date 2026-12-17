@@ -445,6 +445,16 @@ class SpeedtestTool(QWidget):
         self._save()
         self._rebuild()
 
+    def busy(self):
+        """Running a test, or downloading the CLI."""
+        return self._process is not None or self._reply is not None
+
+    def clear_history(self):
+        """Settings > Clean Up: forget every past result and its notes."""
+        self._tests, self._notes = [], {}
+        self._save()
+        self._rebuild()
+
     def shutdown(self):
         if self._reply is not None:
             self._reply.abort()
