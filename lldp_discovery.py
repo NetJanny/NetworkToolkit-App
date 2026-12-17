@@ -182,6 +182,16 @@ def parse_cdp(payload):
     return info
 
 
+def model_of(info):
+    """The model a neighbour gives: its own field, or the start of its description where that looks like one
+    (UniFi devices say "U6-Lite, 6.6.55")."""
+    if info.get("Model"):
+        return info["Model"]
+    first = info.get("Description", "").split(",")[0].strip()
+    looks_like_model = first and " " not in first and len(first) <= 24 and any(c.isdigit() for c in first)
+    return first if looks_like_model else ""
+
+
 def parse_frame(raw):
     """Ethernet frame -> (protocol, source MAC, fields), or None if it is neither."""
     if len(raw) < 22:
@@ -225,10 +235,13 @@ class LldpDiscoveryWorker(QtCore.QThread):
     TURN_SECONDS = 0.2  # listening to one adapter before looking at the next
     MODULE_SECONDS = 62
 
-    def __init__(self, adapters, use_npcap=True):
+    def __init__(self, adapters, use_npcap=True, quiet=False):
+        """quiet: listen for the whole LLDP interval without announcing this PC, to hear every device that
+        announces itself (the UniFi tab does this in the background), not just the first switch."""
         super().__init__()
         self.adapters = list(adapters)
         self.use_npcap = use_npcap
+        self.quiet = quiet
         self._stop_requested = False
         self._process = None
 
@@ -243,7 +256,7 @@ class LldpDiscoveryWorker(QtCore.QThread):
 
     def run(self):
         try:
-            found = self._listen() if self.use_npcap else self._run_powershell_module()
+            found = self._listen() if self.use_npcap or self.quiet else self._run_powershell_module()
             if self._stop_requested:
                 self.lldp_finished.emit(bool(found), "Stopped.")
             elif found:
@@ -268,6 +281,8 @@ class LldpDiscoveryWorker(QtCore.QThread):
         errors = []
 
         def announce(ttl):
+            if self.quiet:
+                return
             for name, capture in captures.items():
                 if own_macs[name]:
                     try:
@@ -293,10 +308,10 @@ class LldpDiscoveryWorker(QtCore.QThread):
                     raise RuntimeError("; ".join(errors) or "no wired adapter to listen on")
                 now = time.monotonic()
                 elapsed = now - start
-                if elapsed >= self.LISTEN_SECONDS:
+                if elapsed >= (self.ENOUGH_SECONDS if self.quiet else self.LISTEN_SECONDS):
                     break
                 settled = bool(answered) and now - last_answer >= self.SETTLE_SECONDS
-                if settled and (answered >= captures.keys() or elapsed >= self.ENOUGH_SECONDS):
+                if not self.quiet and settled and (answered >= captures.keys() or elapsed >= self.ENOUGH_SECONDS):
                     break
                 self.progress.emit(int(elapsed), self.LISTEN_SECONDS, f"Listening on {', '.join(captures)}…")
 

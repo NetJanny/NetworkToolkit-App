@@ -17,7 +17,9 @@ A Windows desktop app (Python / PyQt6) for day-to-day network jobs.
   **Default password** is tried first, once per camera. Passwords and pictures are forgotten when the app closes.
 - **UniFi**: finds UniFi access points and other Ubiquiti devices, and registers new ones with your controller.
   Tick several and press **Adopt** to do them together. Can also check a device's controller connection and restart it.
-  Names and models that Live Network hears devices announce (LLDP, UniFi discovery) fill in what a search can't get
+  Names and models that Live Network hears devices announce (LLDP, UniFi discovery) fill in what a search can't get.
+  After a search that leaves devices with neither name nor model, it listens for LLDP for 35 seconds in the
+  background to identify them (managed switches don't pass LLDP on, so this mostly finds the switch you're on)
 - **Network Tools**
   - Connection Check: tests link, address, router, DNS, internet and VPN in turn, and says where it breaks
   - DHCP Server Finder: every DHCP server on the network and what it hands out, without changing this PC's address.

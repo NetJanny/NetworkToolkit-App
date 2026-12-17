@@ -56,6 +56,8 @@ class UnifiTabMixin:
         self._unifi_devices = {}  # uid -> UnifiDevice
         self._unifi_memory = DeviceMemory(load_json(UNIFI_DEVICES_PATH, {}))
         self._unifi_worker = None
+        self._unifi_lldp_worker = None  # listens for LLDP after a search, to fill in names and models
+        self._unifi_lldp_filled = 0
         self._unifi_networks = []
         self._unifi_local_ip = ""
         self._unifi_login = FACTORY_LOGINS[0]  # the last one used; never saved
@@ -204,6 +206,7 @@ class UnifiTabMixin:
 
         from unifi.discovery import UnifiDiscoveryWorker
 
+        self._stop_unifi_lldp()
         self._unifi_devices = {}
         self.unifi_table.setRowCount(0)
         self._unifi_networks = [ipaddress.IPv4Network(network, strict=False) for network in networks]
@@ -255,6 +258,76 @@ class UnifiTabMixin:
             text = f"Search cancelled. {text}"
         self.unifi_summary.setText(text)
         self.status_bar.showMessage("UniFi search finished.", 5000)
+        if not error and not cancelled:
+            self._start_unifi_lldp()
+
+    # -- names and models from LLDP ------------------------------------------------
+
+    def _unifi_missing_details(self):
+        """Devices nothing is known about: no name and no model, from the search or saved from before."""
+        return [device for device in self._unifi_devices.values() if not device.name and not device.model]
+
+    def _start_unifi_lldp(self):
+        """Listens in the background for one LLDP interval, only when some device has neither a name nor a model
+        (adopted devices don't answer the search, but they still announce themselves)."""
+        from lldp_discovery import LldpDiscoveryWorker
+        from npcap import npcap_ready
+
+        missing = self._unifi_missing_details()
+        iface_id = self.unifi_interface_combo.currentData()
+        if not missing or not iface_id or not npcap_ready() or self._unifi_lldp_worker is not None:
+            return
+        self._unifi_lldp_filled = 0
+        self._unifi_lldp_text = self.unifi_summary.text()
+        worker = self._unifi_lldp_worker = LldpDiscoveryWorker([iface_id], quiet=True)
+        worker.neighbour_found.connect(lambda _adapter, _protocol, info: self._on_unifi_lldp(info))
+        worker.progress.connect(self._on_unifi_lldp_progress)
+        worker.lldp_finished.connect(self._on_unifi_lldp_finished)
+        retain_thread(worker).start()
+
+    def _stop_unifi_lldp(self):
+        worker, self._unifi_lldp_worker = self._unifi_lldp_worker, None
+        if worker is not None:
+            for signal in (worker.neighbour_found, worker.progress, worker.lldp_finished):
+                signal.disconnect()
+            worker.request_stop()
+
+    def _on_unifi_lldp_progress(self, elapsed, _total, _message):
+        missing = len(self._unifi_missing_details())
+        if missing:
+            left = max(0, self._unifi_lldp_worker.ENOUGH_SECONDS - elapsed) if self._unifi_lldp_worker else 0
+            self.unifi_summary.setText(f"{self._unifi_lldp_text} Listening for LLDP to identify {missing} unknown "
+                                       f"device{'s' if missing != 1 else ''}… ({left} s)")
+
+    def _on_unifi_lldp(self, info):
+        """One LLDP announcement: matched to a device by its MAC address, else by its management IP."""
+        from cctv.models import normalize_mac
+        from lldp_discovery import model_of
+
+        name, model = info.get("Device name", ""), model_of(info)
+        if not (name or model):
+            return
+        mac = normalize_mac(info.get("Chassis ID", ""))
+        addresses = {part.strip() for part in info.get("Management IP", "").split(",") if part.strip()}
+        device = next((d for d in self._unifi_devices.values() if mac and d.mac == mac), None) or next(
+            (d for d in self._unifi_devices.values() if d.ip in addresses), None)
+        if device is None:
+            return
+        gaps = not device.name and not device.model
+        self._learn_unifi_device(device.mac, name, model, "UniFi")
+        if gaps:
+            self._unifi_lldp_filled += 1
+
+    def _on_unifi_lldp_finished(self, _found, _message):
+        self._unifi_lldp_worker = None
+        filled, missing = self._unifi_lldp_filled, len(self._unifi_missing_details())
+        text = self._unifi_lldp_text
+        if filled:
+            text += f" Filled in {filled} from LLDP."
+        if missing:
+            text += (f" {missing} still unknown: managed switches don't pass LLDP on, so use Check Status "
+                     "(or a mirror port).")
+        self.unifi_summary.setText(text)
 
     # -- table -------------------------------------------------------------------
 
@@ -441,7 +514,7 @@ class UnifiTabMixin:
                 entry[key], changed = value, True
         if not changed:
             return
-        entry["date"] = f"what Live Network heard it announce on {date.today().isoformat()}"
+        entry["date"] = f"what it announced on the network (heard {date.today().isoformat()})"
         self._unifi_memory.entries[mac] = entry
         save_json(UNIFI_DEVICES_PATH, self._unifi_memory.entries)
         device = next((d for d in self._unifi_devices.values() if d.mac == mac), None)

@@ -626,7 +626,7 @@ class Insight:
             device.kind = kind
 
     def _neighbour(self, raw, device):
-        from lldp_discovery import parse_frame
+        from lldp_discovery import model_of, parse_frame
 
         found = parse_frame(raw)
         if found is None:
@@ -635,10 +635,8 @@ class Insight:
         role = device_role(info.get("Device name", ""), info.get("Model", ""), info.get("Description", ""),
                            info.get("Device type", "")) or "Network device"
         info = dict(info, Role=role)
-        first = info.get("Description", "").split(",")[0].strip()
-        looks_like_model = " " not in first and len(first) <= 24 and any(c.isdigit() for c in first)
-        if not info.get("Model") and first and looks_like_model:
-            info["Model"] = first  # UniFi starts its description with the model: "U6-Lite, 6.6.55"
+        if not info.get("Model") and model_of(info):
+            info["Model"] = model_of(info)  # UniFi starts its description with the model: "U6-Lite, 6.6.55"
         is_new = mac not in self.neighbours
         self.neighbours[mac] = (protocol, info)
         self._set(device, name=info.get("Device name", ""), model=info.get("Model", ""))

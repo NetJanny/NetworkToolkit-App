@@ -159,6 +159,7 @@ class NetworkScannerApp(
                 process.waitForFinished(1000)
         except RuntimeError:
             pass
+        self._stop_unifi_lldp()
         self.speedtest_tool.shutdown()
         self.dhcp_server_tool.shutdown()
         self.syslog_tool.shutdown()
@@ -331,6 +332,7 @@ class NetworkScannerApp(
             or running(getattr(self, "names_worker", None)))
         add(self.cctv_tab, "finding cameras", self._cctv_worker is not None)
         add(self.unifi_tab, "finding UniFi devices", self._unifi_worker is not None)
+        add(self.unifi_tab, "listening for LLDP", self._unifi_lldp_worker is not None)
         tools = self.network_tools_tab
         names = {"ConnectionCheckTool": "connection check", "DhcpServerTool": "temporary DHCP server",
                  "DhcpTool": "DHCP server finder", "DnsTool": "DNS lookup", "LineQualityTool": "line quality test",

@@ -60,10 +60,48 @@ class UnifiLearningTests(unittest.TestCase):
             unifi_tab.UnifiTabMixin._learn_unifi_device(window, "F4:E2:C6:00:00:01", "Office AP", "U6-Lite", "")
         entry = window._unifi_memory.entries["F4:E2:C6:00:00:01"]
         self.assertEqual((entry["name"], entry["model"]), ("Office AP", "U6-Lite"))
-        self.assertIn("Live Network", entry["date"])
+        self.assertIn("announced", entry["date"])
         self.assertEqual(list(window._unifi_memory.entries), ["F4:E2:C6:00:00:01"])
         self.assertEqual(save.call_count, 1)  # the repeat changed nothing
         window._on_unifi_device.assert_called_once()  # its row is filled in
+
+
+class UnifiLldpTests(unittest.TestCase):
+    def window(self):
+        window = mock.Mock()
+        adopted = Device("F4:E2:C6:00:00:01")
+        adopted.ip = "192.168.1.20"
+        switch = Device("F4:E2:C6:00:00:09")
+        switch.ip = "192.168.1.2"
+        window._unifi_devices = {"a": adopted, "s": switch}
+        window._unifi_lldp_filled = 0
+        return window
+
+    def test_announcements_are_matched_by_mac_then_ip(self):
+        window = self.window()
+        learn = unifi_tab.UnifiTabMixin._on_unifi_lldp
+        learn(window, {"Chassis ID": "f4:e2:c6:00:00:01", "Device name": "Office AP", "Description": "U6-Lite, 6.6.55"})
+        learn(window, {"Chassis ID": "F4:E2:C6:AA:AA:AA", "Device name": "Core", "Description": "USW-24-PoE, 7.0",
+                       "Management IP": "192.168.1.2"})  # a switch's chassis MAC isn't always the one found
+        learn(window, {"Chassis ID": "00:11:22:33:44:55", "Device name": "printer"})  # not in the list
+        self.assertEqual([call.args for call in window._learn_unifi_device.call_args_list], [
+            ("F4:E2:C6:00:00:01", "Office AP", "U6-Lite", "UniFi"),
+            ("F4:E2:C6:00:00:09", "Core", "USW-24-PoE", "UniFi")])
+        self.assertEqual(window._unifi_lldp_filled, 2)
+
+    def test_only_listens_when_something_is_missing(self):
+        window = self.window()
+        window._unifi_missing_details = lambda: []
+        window._unifi_lldp_worker = None
+        with mock.patch("lldp_discovery.LldpDiscoveryWorker") as worker:
+            unifi_tab.UnifiTabMixin._start_unifi_lldp(window)
+        worker.assert_not_called()
+
+    def test_a_device_with_a_name_or_model_is_not_unknown(self):
+        window = self.window()
+        window._unifi_devices["a"].model = "U6-Lite"
+        self.assertEqual([d.mac for d in unifi_tab.UnifiTabMixin._unifi_missing_details(window)],
+                         ["F4:E2:C6:00:00:09"])
 
 
 if __name__ == "__main__":
