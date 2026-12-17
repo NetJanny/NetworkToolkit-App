@@ -59,7 +59,7 @@ foreach ($name in @("settings.ini", "hostcache.json")) {
     Write-Host "Moved $name to $dataDir"
 }
 
-# Resources are listed one by one so that nothing else in extras (such as a local copy
+# Resources are listed one by one so that nothing else in extras (such as an old local copy
 # of Ookla's speedtest.exe, which may not be redistributed) ends up in the build.
 & "$proj\.venv\Scripts\python" -m PyInstaller --noconfirm --clean --windowed $modeArg `
     --name NetworkToolkit `
@@ -69,6 +69,7 @@ foreach ($name in @("settings.ini", "hostcache.json")) {
     --add-data "$proj\extras\web_links.json;extras" `
     --add-data "$proj\extras\ip_presets.json;extras" `
     --add-data "$proj\settings.ini;extras" `
+    --add-data "$proj\LICENSE;extras" `
     --exclude-module tkinter `
     --workpath $w --distpath $d --specpath $w `
     "$proj\network_scanner.py"

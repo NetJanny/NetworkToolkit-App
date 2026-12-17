@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ui import help_text
+from ui.about_card import AboutCard
 from ui.settings_cards import SettingsCardsMixin
 from ui.updates_card import UpdatesCard
 from ui.widgets import add_card_help
@@ -200,6 +201,12 @@ class SettingsTabMixin(SettingsCardsMixin):
         self.updates_card.close_requested.connect(self.close)
         updates_form.addRow(self.updates_card)
         sections_layout.addWidget(updates_box)
+
+        about_box, about_form = self._make_settings_section_card("About")
+        self.about_card = AboutCard()
+        self.about_card.notice_requested.connect(self.show_notice)
+        about_form.addRow(self.about_card)
+        sections_layout.addWidget(about_box)
         sections_layout.addStretch(1)
 
         # The settings get the larger share, and never less than their cards need.

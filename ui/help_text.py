@@ -182,7 +182,8 @@ every hop after it loses too.</p>""",
 <p><b>Compare with public servers</b> also asks Cloudflare, Google and Quad9. Local names and addresses are never sent
 to them.</p>""",
     "speed": """<b>Internet Speed Test</b>
-<p>Measures this connection's download speed, upload speed and ping.</p>
+<p>Measures this connection's download speed, upload speed, ping and jitter with Cloudflare's public speed test
+(speed.cloudflare.com). It takes about 25 seconds and uses a lot of the line while it runs.</p>
 <p>Past results are kept by external IP address, so each site has its own history.</p>""",
     "cidr": """<b>CIDR / Subnet Converter</b>
 <p>Works out the details of a subnet.</p>
@@ -204,7 +205,8 @@ MAINTENANCE = """<b>Cache And Maintenance</b>
 <p><b>App cache:</b> forgets the device names this app remembers from earlier scans.</p>
 <p><b>PC cache:</b> clears the addresses and DNS lookups Windows remembers. Useful after a device or address has been
 changed. It may need administrator rights.</p>
-<p><b>Clean up:</b> clears the speed test history, the UniFi names learnt over SSH, or the downloaded Speedtest CLI.</p>
+<p><b>Clean up:</b> clears the speed test history, the UniFi names learnt over SSH, or programs downloaded by
+earlier versions (the Speedtest CLI).</p>
 <p><b>Reset:</b> puts the window and columns, or every setting, back as they were at first start. The app restarts.
 Presets, web links, history and the device cache are kept.</p>"""
 

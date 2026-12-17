@@ -570,7 +570,7 @@ class SettingsCardsMixin:
             ("Forget Saved UniFi Devices", self._forget_unifi_devices,
              "The names and models learnt from UniFi devices over SSH"),
             ("Delete Downloaded Tools", self._delete_downloaded_tools,
-             "Programs the app downloaded, such as the Speedtest CLI. They are downloaded again when needed"),
+             "Programs earlier versions of the app downloaded, such as the Speedtest CLI. They are no longer needed"),
         ):
             button = QPushButton(text)
             button.setMinimumHeight(30)
@@ -619,7 +619,7 @@ class SettingsCardsMixin:
             self.status_bar.showMessage("There are no downloaded tools.", 4000)
             return
         if not self._confirm("Delete Downloaded Tools",
-                             "Delete the programs the app has downloaded? They are downloaded again when needed."):
+                             "Delete the programs earlier versions of the app downloaded? They are no longer needed."):
             return
         try:
             shutil.rmtree(app_paths.TOOLS_DIR)

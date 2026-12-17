@@ -1,23 +1,10 @@
-"""Internet Speed Test card: Ookla's Speedtest CLI plus a history of past results.
+"""Internet Speed Test card: Cloudflare's public speed test (see speed_test.py) plus a history of past results."""
 
-The CLI is third-party software, so it is not shipped with the app. It is used if
-already on the PC, otherwise downloaded from Ookla after the user agrees.
-"""
-
-import hashlib
-import io
 import ipaddress
-import json
-import os
-import shutil
-import subprocess
-import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
 
-from PyQt6.QtCore import QProcess, Qt, QUrl
+from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -37,61 +24,17 @@ from PyQt6.QtWidgets import (
 
 import app_paths
 import dns_client
+import speed_test
+from scanner_workers import TaskWorker, retain_thread
 from ui import theme
 from ui.widgets import ResultTable
 
-DOWNLOAD_URL = "https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-win64.zip"
-# Same checksum as Microsoft's winget package Ookla.Speedtest.CLI 1.2.0.
-DOWNLOAD_SHA256 = "13e3d888b845d301a556419e31f14ab9bff57e3f06089ef2fd3bdc9ba6841efa"
-INSTALLED_EXE = os.path.join(app_paths.TOOLS_DIR, "speedtest.exe")
 OPENDNS_SERVERS = ("208.67.222.222", "208.67.220.220")
 _LOOKUP_POOL = ThreadPoolExecutor(max_workers=1)
+RUN_TEXT = "Run Speed Test"
 
 ROLE = Qt.ItemDataRole.UserRole
 NOTES_COLUMN = 4
-
-
-def find_speedtest():
-    """Path of an installed Ookla CLI, or None."""
-    for path in (INSTALLED_EXE, os.path.join(app_paths.APP_ROOT, "extras", "ookla_speedtest", "speedtest.exe")):
-        if os.path.exists(path):
-            return path
-    path = shutil.which("speedtest")
-    if path and path.lower().endswith(".exe"):
-        # An unrelated Python tool uses the same command name but other options.
-        try:
-            result = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=5,
-                                    creationflags=subprocess.CREATE_NO_WINDOW)
-            if "Speedtest by Ookla" in (result.stdout or ""):
-                return path
-        except (OSError, subprocess.SubprocessError):
-            pass
-    return None
-
-
-def parse_result(raw):
-    """CLI JSON output -> the flat record kept in the history, or None."""
-    start, end = raw.find("{"), raw.rfind("}")
-    try:
-        data = json.loads(raw[start:end + 1])
-        download, upload = data["download"]["bandwidth"], data["upload"]["bandwidth"]
-    except (ValueError, KeyError, TypeError):
-        return None
-    ping, server = data.get("ping") or {}, data.get("server") or {}
-    place = ", ".join(part for part in (server.get("location"), server.get("country")) if part)
-    return {
-        "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "ip": (data.get("interface") or {}).get("externalIp") or "Unknown",
-        "isp": data.get("isp") or "Unknown",
-        # The CLI reports bytes per second.
-        "download": round(download * 8 / 1_000_000, 2),
-        "upload": round(upload * 8 / 1_000_000, 2),
-        "ping": ping.get("latency"),
-        "jitter": ping.get("jitter"),
-        "loss": data.get("packetLoss"),
-        "server": (server.get("name") or "Unknown") + (f" ({place})" if place else ""),
-        "url": (data.get("result") or {}).get("url") or "",
-    }
 
 
 def _is_public_ip(text):
@@ -119,7 +62,8 @@ def _number(value, unit="", digits=1):
 
 
 def result_rows(test):
-    return [
+    """Packet loss and ISP are left out when the test didn't give them (Cloudflare results)."""
+    rows = [
         ("Download", _number(test.get("download"), "Mbps", 2)),
         ("Upload", _number(test.get("upload"), "Mbps", 2)),
         ("Ping", _number(test.get("ping"), "ms")),
@@ -130,19 +74,18 @@ def result_rows(test):
         ("Server", test.get("server", "")),
         ("Tested", test.get("time", "")),
     ]
+    return [row for row in rows
+            if not (row[0] == "Packet loss" and test.get("loss") is None) and not (row[0] == "ISP" and not row[1])]
 
 
 class SpeedtestTool(QWidget):
     def __init__(self, mono_font, show_message):
         super().__init__()
         self._show_message = show_message
-        self._process = None
-        self._output = []
-        self._error = ""
-        self._reply = None
+        self._worker = None
+        self._result = None
         self._ip_lookup = None
         self.latest = None  # the last test since the app was opened, for the site report
-        self._network = None
         data = app_paths.load_json(app_paths.SPEEDTEST_HISTORY_PATH, {})
         tests, notes = data.get("tests"), data.get("notes")
         self._tests = [test for test in tests if isinstance(test, dict)] if isinstance(tests, list) else []
@@ -160,18 +103,19 @@ class SpeedtestTool(QWidget):
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(8)
         controls = QHBoxLayout()
-        self.run_button = QPushButton("Run Speedtest")
+        self.run_button = QPushButton(RUN_TEXT)
         self.run_button.setMinimumHeight(30)
         self.run_button.clicked.connect(self.run)
         theme.mark_primary(self.run_button)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
+        self.progress.setRange(0, 100)
         self.progress.setVisible(False)
         controls.addWidget(self.run_button)
         controls.addWidget(self.progress, 1)
         controls.addStretch(0)
         left_layout.addLayout(controls)
-        self.result = ResultTable(mono_font, "Press Run Speedtest to measure this connection.")
+        self.result = ResultTable(mono_font, "Press Run Speed Test to measure this connection with Cloudflare's public speed test.")
         self.result.copied.connect(show_message)
         left_layout.addWidget(self.result, 1)
         splitter.addWidget(left)
@@ -206,126 +150,58 @@ class SpeedtestTool(QWidget):
         splitter.setStretchFactor(1, 3)
         self._rebuild()
 
-    # -- getting the CLI ---------------------------------------------------------
-
-    def _offer_download(self):
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("Download Speedtest")
-        box.setTextFormat(Qt.TextFormat.RichText)
-        box.setText(
-            "This tool uses <b>Speedtest CLI by Ookla</b>, which isn't on this PC.<br><br>"
-            "Download it from Ookla now (about 1 MB)?"
-        )
-        box.setInformativeText(
-            "It is third-party software, licensed by Ookla for personal, non-commercial use. By downloading it you "
-            "accept Ookla's <a href='https://www.speedtest.net/about/eula'>licence</a>, "
-            "<a href='https://www.speedtest.net/about/terms'>terms</a> and "
-            "<a href='https://www.speedtest.net/about/privacy'>privacy policy</a>."
-        )
-        download = box.addButton("Download", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
-        box.setDefaultButton(download)
-        box.exec()
-        if box.clickedButton() is download:
-            self._download()
-
-    def _download(self):
-        self._set_busy("Downloading Speedtest from Ookla…")
-        if self._network is None:
-            self._network = QNetworkAccessManager(self)
-        request = QNetworkRequest(QUrl(DOWNLOAD_URL))
-        request.setTransferTimeout(30000)
-        self._reply = self._network.get(request)
-        self._reply.downloadProgress.connect(self._download_progress)
-        self._reply.finished.connect(self._downloaded)
-
-    def _download_progress(self, received, total):
-        if total > 0:
-            self.progress.setRange(0, total)
-            self.progress.setValue(received)
-
-    def _downloaded(self):
-        reply, self._reply = self._reply, None
-        reply.deleteLater()
-        if reply.error() != QNetworkReply.NetworkError.NoError:
-            self._set_idle(f"Download failed: {reply.errorString()}")
-            return
-        data = bytes(reply.readAll())
-        if hashlib.sha256(data).hexdigest() != DOWNLOAD_SHA256:
-            self._set_idle("Download stopped: the file doesn't match Ookla's published version, so it was not saved.")
-            return
-        try:
-            os.makedirs(app_paths.TOOLS_DIR, exist_ok=True)
-            with zipfile.ZipFile(io.BytesIO(data)) as archive:
-                content = archive.read("speedtest.exe")
-            with open(INSTALLED_EXE + ".tmp", "wb") as handle:
-                handle.write(content)
-            os.replace(INSTALLED_EXE + ".tmp", INSTALLED_EXE)
-        except (OSError, KeyError, zipfile.BadZipFile) as exc:
-            self._set_idle(f"Could not save Speedtest: {exc}")
-            return
-        self._set_idle("")
-        self.run()
-
     # -- running a test ------------------------------------------------------------
 
-    def _set_busy(self, message):
-        self.run_button.setEnabled(False)
-        self.progress.setRange(0, 0)
+    def run(self):
+        if self._worker is not None:
+            self.run_button.setEnabled(False)  # until the test has really stopped
+            self._worker.request_stop()
+            return
+        self._result = None
+        self.result.clear_rows()
+        self.result.set_message("Contacting Cloudflare…")
+        self.run_button.setText("Stop")
+        self.progress.setValue(0)
         self.progress.setVisible(True)
-        self.result.set_message(message)
+        self._ip_lookup = _LOOKUP_POOL.submit(lookup_public_ip)
+        self._worker = TaskWorker(self._job)
+        self._worker.item.connect(self._progress)
+        self._worker.done.connect(self._finished)
+        retain_thread(self._worker).start()
 
-    def _set_idle(self, message):
+    def _job(self, worker):
+        def progress(stage, percent, mbps):
+            worker.item.emit((stage, percent, mbps))
+
+        try:
+            self._result = speed_test.run(progress, worker.stopped)
+        except speed_test.Stopped:
+            pass
+
+    def _progress(self, item):
+        stage, percent, mbps = item
+        self.progress.setValue(int(percent))
+        self.result.set_message(f"{stage}… {mbps:.0f} Mbps" if mbps is not None else f"{stage}…")
+
+    def _finished(self, error):
+        worker, self._worker = self._worker, None
+        test, self._result = self._result, None
+        self.run_button.setText(RUN_TEXT)
         self.run_button.setEnabled(True)
         self.progress.setVisible(False)
-        self.result.set_message(message)
-
-    def run(self):
-        if self._process is not None or self._reply is not None:
-            return
-        exe = find_speedtest()
-        if exe is None:
-            self._offer_download()
-            return
-        self._output = []
-        self._error = ""
-        self.result.clear_rows()
-        self._set_busy("Running speed test… this takes about 30 seconds.")
-        self._ip_lookup = _LOOKUP_POOL.submit(lookup_public_ip)
-        self._process = QProcess(self)
-        self._process.readyReadStandardOutput.connect(self._read)
-        self._process.readyReadStandardError.connect(self._read)
-        self._process.finished.connect(self._finished)
-        self._process.errorOccurred.connect(self._process_error)
-        self._process.start(exe, ["-f", "json", "--accept-license", "--accept-gdpr"])
-
-    def _read(self):
-        if self._process is not None:
-            self._output.append(bytes(self._process.readAllStandardOutput()))
-            self._error += bytes(self._process.readAllStandardError()).decode(errors="ignore")
-
-    def _process_error(self, error):
-        # Only this error comes without a `finished` signal.
-        if error == QProcess.ProcessError.FailedToStart and self._process is not None:
-            message = self._process.errorString()
-            self._process = None
-            self._set_idle(f"Speedtest could not start: {message}")
-
-    def _finished(self, exit_code, _status):
-        self._read()
-        self._process = None
-        test = parse_result(b"".join(self._output).decode("utf-8", errors="replace"))
+        lookup, self._ip_lookup = self._ip_lookup, None
         if test is None:
-            lines = [line.strip() for line in self._error.splitlines() if line.strip()]
-            self._set_idle(f"Speed test failed: {lines[-1] if lines else f'exit code {exit_code}'}")
+            if error:
+                self.result.set_message(f"Speed test failed: {error}. Check this PC can reach speed.cloudflare.com.")
+            else:
+                self.result.set_message("Speed test stopped." if worker.stopped() else "Speed test failed.")
             return
-        # This PC's own public IP. The CLI's externalIp is only a fallback: it is the
-        # address the test server saw, which can be the server's own NAT address.
-        own_ip = self._ip_lookup.result() if self._ip_lookup is not None else None
-        self._ip_lookup = None
-        test["ip"] = own_ip or (test["ip"] if _is_public_ip(test["ip"]) else "Unknown")
-        self._set_idle("Click a row to copy its value.")
+        # This PC's own public IPv4 address. Cloudflare's view is only a fallback, and only when it is
+        # IPv4: an IPv6 address changes often and would split the history.
+        own_ip = lookup.result() if lookup is not None else None
+        seen = test["ip"]
+        test["ip"] = own_ip or (seen if _is_public_ip(seen) and ":" not in seen else "Unknown")
+        self.result.set_message("Click a row to copy its value.")
         self.result.set_rows(result_rows(test))
         self._tests.append(test)
         self.latest = test
@@ -446,8 +322,7 @@ class SpeedtestTool(QWidget):
         self._rebuild()
 
     def busy(self):
-        """Running a test, or downloading the CLI."""
-        return self._process is not None or self._reply is not None
+        return self._worker is not None
 
     def clear_history(self):
         """Settings > Clean Up: forget every past result and its notes."""
@@ -456,10 +331,8 @@ class SpeedtestTool(QWidget):
         self._rebuild()
 
     def shutdown(self):
-        if self._reply is not None:
-            self._reply.abort()
-        process = self._process
-        if process is not None:
-            process.finished.disconnect()
-            process.kill()
-            process.waitForFinished(1000)
+        worker = self._worker
+        if worker is not None:
+            worker.done.disconnect()
+            worker.request_stop()
+            worker.wait(2000)

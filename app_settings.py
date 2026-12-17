@@ -91,8 +91,8 @@ ADVANCED_KEYS = (
 )
 
 # Kept by "Reset all settings": undoing the temporary DHCP server's address change, an update
-# waiting to install, and the tour.
-PROTECTED_KEYS = ("dhcp_server_restore", "pending_update", "tutorial_shown")
+# waiting to install, the tour and the "Before you start" notice.
+PROTECTED_KEYS = ("dhcp_server_restore", "pending_update", "tutorial_shown", "notice_seen")
 
 # Window size and position, and the Net Scan columns: "Reset window and column layout".
 LAYOUT_KEYS = ("geometry", "net_scan_column_order", "device_online_tool/geometry", "status_window_pos")

@@ -24,10 +24,11 @@ from ui.status_window import NetworkStatusWindow, StatusButton
 from ui.tab_activity import TabActivity
 from ui.unifi_tab import UnifiTabMixin
 from scanner_workers import stop_all_threads
-from ui import help_text, theme, tutorial
+from ui import help_text, notice, theme, tutorial
 from ui.widgets import HelpIcon
 import app_settings
 import diagnostics
+from version import APP_VERSION
 
 from app_paths import (
     APP_NAME,
@@ -390,6 +391,18 @@ class NetworkScannerApp(
         if self._first_start and not self.settings.value(tutorial.SETTING_KEY, False, type=bool):
             self.show_tutorial()
 
+    def show_notice(self, new_tools=()):
+        """The "Before you start" notice (see ui/notice.py), marked as read once closed."""
+        notice.NoticeDialog(self, new_tools).exec()
+        self.settings.setValue(notice.SETTING_KEY, APP_VERSION)
+
+    def show_startup_messages(self):
+        """The notice when it hasn't been read (or new tools came with an update), then the first-start tour."""
+        show, new_tools = notice.pending(self.settings.value(notice.SETTING_KEY, "", type=str), APP_VERSION)
+        if show:
+            self.show_notice(new_tools)
+        self.show_tutorial_on_first_start()
+
     def _update_tab_help(self):
         self.tab_help_icon.setToolTip(self._tab_help[self.tabs.currentWidget()] + help_text.TAB_KEYS)
 
@@ -503,7 +516,6 @@ def main():
     startup_settings = QSettings(SETTINGS_PATH, QSettings.Format.IniFormat)
     diagnostics.start(app_settings.get(startup_settings, "log_level"))
     import platform
-    from version import APP_VERSION
 
     log.info("Network Toolkit %s started on %s", APP_VERSION, platform.platform())
     theme.apply_theme(
@@ -514,7 +526,7 @@ def main():
     window = NetworkScannerApp()
     diagnostics.start(app_settings.get(window.settings, "log_level"), on_crash=window.show_crash_notice)
     window.show()
-    QTimer.singleShot(400, window.show_tutorial_on_first_start)  # once the window has been laid out
+    QTimer.singleShot(400, window.show_startup_messages)  # once the window has been laid out
     if window.settings.value("status_window_open", False, type=bool):
         window.status_button.setChecked(True)
     sys.exit(app.exec())

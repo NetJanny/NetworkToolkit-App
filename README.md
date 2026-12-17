@@ -110,7 +110,7 @@ with the address in amber. Ping times and open ports on those rows can come from
 | DNS Lookup | Cloudflare, Google and Quad9, if **Compare with public servers** is ticked. Local names are never sent |
 | Trace Route | The target you enter |
 | Link & Line Quality | The internet host you enter (Cloudflare, 1.1.1.1, by default): pings only |
-| Speed Test | Ookla |
+| Speed Test | Cloudflare (speed.cloudflare.com) |
 | Updates | GitHub |
 
 ### Site report
@@ -225,15 +225,16 @@ Everything the app saves is in `%LOCALAPPDATA%\NetworkToolkit`:
 | `link_icons\` | Cached website icons |
 | `report_logo.png` | The logo for site reports, if one was chosen |
 | `logs\` | The app's log, kept to a few MB |
-| `tools\` | Speedtest CLI, if downloaded |
+| `tools\` | Speedtest CLI downloaded by versions before 1.7.0; can be deleted in Settings |
 | `updates\` | Downloaded updates, deleted once installed |
 
 The starting web links and presets come from `extras\`.
 
 ## Third-party software
 
-The speed test uses Speedtest CLI by Ookla. It is not included: the app offers to download it from Ookla
-the first time it is needed. Ookla licenses it for personal, non-commercial use.
+The speed test uses Cloudflare's public speed test service at speed.cloudflare.com, through the same endpoints as
+Cloudflare's open-source speed test (`@cloudflare/speedtest`). Nothing is downloaded or installed for it. Versions before
+1.7.0 used Ookla's Speedtest CLI; their results stay in the history.
 
 ## Licence
 
